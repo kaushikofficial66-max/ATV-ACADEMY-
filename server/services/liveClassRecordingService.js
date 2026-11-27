@@ -5,6 +5,7 @@ import { isZoomConfigured, getMeetingRecordings, pickRecordingFiles, openRecordi
 import { getVimeoConfig, isVimeoConfigured, uploadVideoStream, deleteVimeoVideo } from './vimeoService.js';
 import { recordVideoFile } from './videoService.js';
 import { notifyUser } from './notificationService.js';
+import axios from 'axios';
 
 /**
  * Live class recording -> Vimeo, fully automatic.
@@ -20,6 +21,10 @@ import { notifyUser } from './notificationService.js';
  *     Older classes without a module fall back to a hidden "Live class recordings" module holding DRAFT
  *     lectures (a tutor then publishes / moves them from the course Curriculum page).
  *  4. The tutor is notified.
+ *
+ * webinar.gg classes (and own-link classes): there is no recordings API to ask. webinar.gg calls our webhook when
+ * the recording is ready (webinar.recording.created) and its MP4 link is stored in external_recording_url; an admin
+ * can also paste an MP4 link. From there the same upload path is used.
  */
 
 const FIRST_CHECK_AFTER_END_MINUTES = 5;
@@ -79,20 +84,50 @@ const rollback = async (vimeoIds, videos, lectures) => {
   for (const lecture of lectures) await lecture.destroy().catch(() => {});
 };
 
+/** An MP4 link (webinar.gg / pasted) as the one recording part. */
+const externalParts = (liveClass) => (liveClass.external_recording_url ? { state: 'ready', parts: [{ external_url: liveClass.external_recording_url }] } : { state: 'none' });
+
+/** Streams an MP4 from a public https link (webinar.gg recording). Returns { stream, size }. */
+const openExternalDownload = async (url) => {
+  if (!/^https:\/\//i.test(url)) throw new Error('The recording link must start with https://');
+  let res;
+  try {
+    res = await axios.get(url, { responseType: 'stream', maxRedirects: 5, timeout: 60000 });
+  } catch (error) {
+    throw new Error(`Recording download failed: ${error.response?.status || error.message}`);
+  }
+  const type = String(res.headers['content-type'] || '');
+  const size = Number(res.headers['content-length']) || 0;
+  if (/text\/html|application\/json/i.test(type) || !size) {
+    res.data.destroy();
+    throw new Error(!size ? 'Recording download failed: the server did not report the file size.' : 'Recording download failed: the link does not point to a video file.');
+  }
+  return { stream: res.data, size };
+};
+
+/**
+ * Classes not on Zoom get their recording as an MP4 link (webinar.gg webhook or pasted by an admin).
+ * A pasted link on a Zoom class (its cloud recording failed) is used too.
+ */
+const isExternal = (liveClass) => Boolean(liveClass.external_recording_url) || (Boolean(liveClass.meeting_provider) && liveClass.meeting_provider !== 'zoom');
+
 /**
  * Copies the recording of one class to Vimeo. Returns 'uploaded' | 'waiting' | 'failed'.
- * Safe to call repeatedly: it only uploads once Zoom reports finished MP4 files.
+ * Safe to call repeatedly: it only uploads once Zoom reports finished MP4 files (or an MP4 link is known).
  */
 export const processClassRecording = async (liveClass) => {
-  const recordings = await getMeetingRecordings(liveClass.zoom_meeting_id);
-  const picked = recordings ? pickRecordingFiles(recordings.recording_files) : { state: 'none' };
+  const external = isExternal(liveClass);
+  const recordings = external ? null : await getMeetingRecordings(liveClass.zoom_meeting_id);
+  const picked = external ? externalParts(liveClass) : recordings ? pickRecordingFiles(recordings.recording_files) : { state: 'none' };
 
   if (picked.state === 'none' || picked.state === 'processing') {
     const waitedHours = (Date.now() - new Date(liveClass.scheduled_end).getTime()) / 3600000;
     if (picked.state === 'none' && waitedHours > GIVE_UP_NO_RECORDING_HOURS) {
       await liveClass.update({
         recording_status: 'failed',
-        recording_error: 'Zoom has no recording for this class (it may not have been started, or recording was stopped).',
+        recording_error: external
+          ? 'No recording arrived from webinar.gg within 24 hours. Paste the MP4 link of the recording in Live classes > Recording.'
+          : 'Zoom has no recording for this class (it may not have been started, or recording was stopped).',
         recording_checked_at: new Date()
       });
       return 'failed';
@@ -124,7 +159,7 @@ export const processClassRecording = async (liveClass) => {
     const section = classLecture ? await CourseSection.findByPk(classLecture.section_id) : await ensureRecordingsSection(liveClass.course_id);
     const firstOrder = ((await Lecture.max('sort_order', { where: { section_id: section.id } })) || 0) + 1;
     for (const [index, part] of picked.parts.entries()) {
-      const { stream, size } = await openRecordingDownload(part);
+      const { stream, size } = part.external_url ? await openExternalDownload(part.external_url) : await openRecordingDownload(part);
       const title = partTitle(liveClass, index, picked.parts.length);
       const description = `Recorded automatically from the live class "${liveClass.title}".`;
       const { videoId, embedUrl } = await uploadVideoStream(stream, size, { name: title, description, folderId: vimeo.recordingsFolderId });
@@ -178,7 +213,7 @@ export const processClassRecording = async (liveClass) => {
   });
 
   const zoomCfg = await getGroupSettings('zoom');
-  if (zoomCfg.zoom_trash_after_upload) await trashMeetingRecordings(liveClass.zoom_meeting_id);
+  if (!external && zoomCfg.zoom_trash_after_upload) await trashMeetingRecordings(liveClass.zoom_meeting_id);
   console.log(`[Recording] class ${liveClass.id} "${liveClass.title}": ${created.length} video(s) uploaded to Vimeo`);
   return 'uploaded';
 };
@@ -188,7 +223,8 @@ export const processPendingRecordings = async () => {
   if (running) return 0;
   running = true;
   try {
-    if (!(await isZoomConfigured()) || !(await isVimeoConfigured())) return 0;
+    if (!(await isVimeoConfigured())) return 0;
+    const zoomReady = await isZoomConfigured();
 
     // An upload that died with the server (crash / deploy) is released after a while.
     await LiveClass.update(
@@ -200,8 +236,17 @@ export const processPendingRecordings = async () => {
     const classes = await LiveClass.findAll({
       where: {
         recording_status: 'pending',
-        zoom_meeting_id: { [Op.ne]: null },
         status: { [Op.ne]: 'cancelled' },
+        // Zoom classes are asked for their cloud recording; other classes wait for an MP4 link (webhook / admin).
+        [Op.and]: [
+          {
+            [Op.or]: [
+              ...(zoomReady ? [{ meeting_provider: 'zoom', zoom_meeting_id: { [Op.ne]: null } }] : []),
+              { meeting_provider: { [Op.ne]: 'zoom' } },
+              { external_recording_url: { [Op.ne]: null } }
+            ]
+          }
+        ],
         scheduled_end: { [Op.gt]: new Date(now - LOOK_BACK_DAYS * 24 * 3600 * 1000) },
         // Ended: either its scheduled time has passed, or it was ended early (marked completed).
         [Op.or]: [{ status: 'completed' }, { scheduled_end: { [Op.lt]: new Date(now - minutes(FIRST_CHECK_AFTER_END_MINUTES)) } }]

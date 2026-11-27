@@ -1,5 +1,6 @@
 import {
   Eye,
+  Presentation,
   Package,
   LayoutDashboard,
   BookOpen,
@@ -69,6 +70,7 @@ export const NAVIGATION = {
     { section: 'Sales' },
     { label: 'Orders', href: '/admin/orders', icon: Receipt },
     { label: 'Store plans', href: '/admin/store-plans', icon: Package },
+    { label: 'Master classes', href: '/admin/master-classes', icon: Presentation },
     { label: 'Payments', href: '/admin/payments', icon: CreditCard },
     { label: 'Coupons', href: '/admin/coupons', icon: TicketPercent, hideInStoreMode: true },
     { label: 'Tutor Payouts', href: '/admin/payouts', icon: Banknote },

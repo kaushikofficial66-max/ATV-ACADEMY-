@@ -124,7 +124,7 @@ const isDark = (hex) => {
 
 const logoCache = new Map(); // url -> { at, buffer }
 /** Downloads the invoice logo (PNG or JPG, max 2 MB) and keeps it for an hour. Never throws: no logo = company name in text. */
-const fetchLogo = async (url) => {
+export const fetchLogo = async (url) => {
   if (!url) return null;
   const hit = logoCache.get(url);
   if (hit && Date.now() - hit.at < 3600 * 1000) return hit.buffer;
@@ -150,7 +150,7 @@ const loadSeller = async () => ({
   rate: Number(await getSetting('invoice_gst_rate')) || 0,
   sac: (await getSetting('invoice_sac_code')) || '',
   logoUrl: (await getSetting('invoice_show_logo', 'true')) === 'false' ? '' : String((await getSetting('invoice_logo_url')) || (await getSetting('site_logo_url')) || '').trim(),
-  headerColor: /^#[0-9a-fA-F]{6}$/.test(String((await getSetting('invoice_header_color')) || '').trim()) ? String(await getSetting('invoice_header_color')).trim() : '#5b21b6',
+  headerColor: /^#[0-9a-fA-F]{6}$/.test(String((await getSetting('invoice_header_color')) || '').trim()) ? String(await getSetting('invoice_header_color')).trim() : '#023489',
   prefix: String((await getSetting('invoice_number_prefix')) || 'ATV').replace(/[^A-Za-z0-9-]/g, '') || 'ATV',
   email: (await getSetting('support_email')) || '',
   phone: (await getSetting('support_phone')) || ''
@@ -231,14 +231,15 @@ export const renderInvoicePdf = (order, data) =>
     const width = right - left;
     const ink = '#111827';
     const muted = '#6b7280';
-    const brand = '#5b21b6';
+    const brand = '#023489';
     const line = '#e5e7eb';
 
     // Header band: the logo (or the company name when there is no logo) on the brand colour, invoice details on the right
     const band = seller.headerColor;
     const onBand = isDark(band) ? '#ffffff' : ink;
-    const onBandMuted = isDark(band) ? '#e9e5f7' : muted;
+    const onBandMuted = isDark(band) ? '#dbe6fe' : muted;
     doc.rect(0, 0, 595.28, 98).fill(band);
+    doc.rect(0, 98, 595.28, 3).fill('#fd6011'); // saffron brand underline
     let logoDrawn = false;
     if (data.logo) {
       try {

@@ -37,7 +37,7 @@ export function useUnlockCourse() {
           name: pay.name || 'ATV Academy',
           description: pay.description,
           prefill: pay.prefill,
-          theme: { color: '#5b21b6' }
+          theme: { color: '#0a45a9' }
         },
         { onFailed: (error) => post(EP.student.paymentFailed, { razorpay_order_id: razorpayOrderId, error }).catch(() => {}) }
       );

@@ -65,14 +65,38 @@ const COURSE_FIELDS = [
   'language'
 ];
 
-/** Status transitions a tutor may perform on their own course. Admins may set any status. */
+/**
+ * Status transitions a tutor may perform on their own course. Admins may set any status.
+ * A published course cannot be archived by a tutor: archiving unpublishes its store product (stops sales).
+ */
 const TUTOR_TRANSITIONS = {
   draft: ['pending'],
   rejected: ['pending', 'draft'],
   pending: ['draft'],
   approved: ['published', 'draft'],
-  published: ['archived'],
+  published: [],
   archived: ['pending']
+};
+
+/** Course content a tutor may delete outright: only while the course has never gone live. */
+const TUTOR_EDITABLE_STATUSES = ['draft', 'rejected', 'pending'];
+
+/** Tutors cannot delete recordings (removed from Vimeo for good) of a course that is or was live. */
+const assertMayDeleteVideos = async (user, courseId, what) => {
+  if (isAdmin(user)) return;
+  const course = await Course.findByPk(courseId, { attributes: ['id', 'status'] });
+  if (course && !TUTOR_EDITABLE_STATUSES.includes(course.status)) {
+    throw ApiError.forbidden(`${what} cannot be deleted from a ${course.status} course - the recording would be lost for students. Unpublish the video to hide it, or ask an admin.`);
+  }
+};
+
+/** Only admins set prices (a paid price also creates the store product). */
+const dropPriceUnlessAdmin = (user, data, current = null) => {
+  if (isAdmin(user)) return false;
+  const tried = ['price', 'discount_price'].some((k) => data[k] !== undefined && (!current || String(data[k] ?? '') !== String(current[k] ?? '')));
+  delete data.price;
+  delete data.discount_price;
+  return tried;
 };
 
 const refreshProgressLater = (courseId) =>
@@ -141,6 +165,7 @@ export const listMyCourses = async (req, res) => {
 /** POST /courses - create a course (multipart; optional `thumbnail`). */
 export const createCourse = async (req, res) => {
   const data = { ...normalizeCoursePayload(req.body), ...(await readProductMapping(req)) };
+  dropPriceUnlessAdmin(req.user, data); // a tutor's new course starts free; the admin sets the price
   await assertCategory(data.category_id);
 
   const admin = isAdmin(req.user);
@@ -246,6 +271,7 @@ export const getCourseForManage = async (req, res) => {
 export const updateCourse = async (req, res) => {
   const course = await assertCourseManager(req.user, req.params.courseId);
   const data = { ...normalizeCoursePayload(req.body), ...(await readProductMapping(req, course.id)) };
+  const priceAdminOnly = dropPriceUnlessAdmin(req.user, data, course);
   await assertCategory(data.category_id);
 
   // Once linked to a store product, the price comes from WooCommerce only.
@@ -288,7 +314,7 @@ export const updateCourse = async (req, res) => {
   }
   await course.reload();
 
-  const notes = [storeMessage(store), priceIgnored ? 'Price was not changed: it is managed in WooCommerce for this course.' : ''].filter(Boolean);
+  const notes = [storeMessage(store), priceIgnored ? 'Price was not changed: it is managed in WooCommerce for this course.' : '', priceAdminOnly ? 'Price was not changed: only an admin can set prices.' : ''].filter(Boolean);
   return successResponse(res, { message: ['Course updated successfully.', ...notes].join(' '), data: { course, store_product: store } });
 };
 
@@ -422,6 +448,7 @@ export const updateSection = async (req, res) => {
 export const deleteSection = async (req, res) => {
   const section = await findSectionForManager(req.user, req.params.sectionId);
   const videos = await RecordedVideo.findAll({ where: { section_id: section.id }, attributes: ['id', 'storage_key', 'vimeo_video_id'] });
+  if (videos.length) await assertMayDeleteVideos(req.user, section.course_id, 'A module with videos');
   await section.destroy();
   for (const v of videos) await removeVideoAsset(v);
   refreshProgressLater(section.course_id);
@@ -954,6 +981,7 @@ export const createVideoReplaceUpload = async (req, res) => {
 /** DELETE /videos/:videoId - removes the video, its stored asset and watch progress. */
 export const deleteVideo = async (req, res) => {
   const video = await findVideoForManager(req.user, req.params.videoId);
+  await assertMayDeleteVideos(req.user, video.course_id, 'Videos');
   await video.destroy();
   await removeVideoAsset(video);
   refreshProgressLater(video.course_id);

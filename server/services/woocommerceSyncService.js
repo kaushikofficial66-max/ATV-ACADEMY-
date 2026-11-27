@@ -10,6 +10,7 @@ import { notifyAdmins } from './notificationService.js';
 import { sendNotificationEmail } from './mailService.js';
 import { issueAndSendInvoice, normalizeStateCode, stateName } from './invoiceService.js';
 import { plansByProductIds, allocateAmounts } from './storePlanService.js';
+import { syncMasterClassLines } from './masterClassService.js';
 import {
   WC_ORDER_STATUSES,
   getPaidStatuses,
@@ -396,7 +397,15 @@ export const syncOrder = async (payload, { trigger = 'webhook' } = {}) => {
     return { ...summary, action: 'stale', order_id: existing.id };
   }
 
-  const { mapped, unmapped } = await resolveCourses(wcOrder.lineItems);
+  const resolved = await resolveCourses(wcOrder.lineItems);
+  const { mapped } = resolved;
+  // Master classes (separate products): paid lines become registrations, no LMS account needed.
+  const master = await syncMasterClassLines(wcOrder, isPaid);
+  const unmapped = resolved.unmapped.filter((l) => !master.lineIds.includes(l.id));
+  if (!existing && !mapped.length && master.lineIds.length) {
+    log('master_class', ` registrations=${master.registrations.join(',') || '-'}`);
+    return { ...summary, action: 'master_class', registration_ids: master.registrations };
+  }
   if (!existing && !mapped.length) {
     log('ignored', ' reason=no_mapped_course');
     return { ...summary, action: 'ignored', reason: 'no_mapped_course' };

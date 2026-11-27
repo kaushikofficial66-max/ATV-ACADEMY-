@@ -46,6 +46,8 @@ import Payment from './Payment.js';
 import Coupon from './Coupon.js';
 import CouponUsage from './CouponUsage.js';
 import StorePlan from './StorePlan.js';
+import MasterClass from './MasterClass.js';
+import MasterClassRegistration from './MasterClassRegistration.js';
 import StorePlanCourse from './StorePlanCourse.js';
 import StorePlanUpgrade from './StorePlanUpgrade.js';
 
@@ -58,6 +60,9 @@ import CommunityLike from './CommunityLike.js';
 
 import Notification from './Notification.js';
 import Communication from './Communication.js';
+import MessageCampaign from './MessageCampaign.js';
+import MessageDelivery from './MessageDelivery.js';
+import MessageOptOut from './MessageOptOut.js';
 
 import CmsPage from './CmsPage.js';
 import CmsContent from './CmsContent.js';
@@ -218,6 +223,11 @@ StorePlan.hasMany(StorePlanCourse, { foreignKey: 'plan_id', as: 'planCourses' })
 StorePlanCourse.belongsTo(StorePlan, { foreignKey: 'plan_id', as: 'plan' });
 StorePlanCourse.belongsTo(Course, { foreignKey: 'course_id', as: 'course' });
 Course.hasMany(StorePlanCourse, { foreignKey: 'course_id', as: 'planLinks' });
+
+// Master classes
+MasterClass.hasMany(MasterClassRegistration, { foreignKey: 'master_class_id', as: 'registrations' });
+MasterClassRegistration.belongsTo(MasterClass, { foreignKey: 'master_class_id', as: 'masterClass' });
+MasterClassRegistration.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 CouponUsage.belongsTo(Coupon, { foreignKey: 'coupon_id', as: 'coupon' });
 CouponUsage.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 CouponUsage.belongsTo(Order, { foreignKey: 'order_id', as: 'order' });
@@ -249,6 +259,10 @@ Notification.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 Communication.belongsTo(User, { foreignKey: 'sender_id', as: 'sender' });
 Communication.belongsTo(User, { foreignKey: 'recipient_id', as: 'recipient' });
 User.hasMany(Notification, { foreignKey: 'user_id', as: 'notifications' });
+MessageCampaign.hasMany(MessageDelivery, { foreignKey: 'campaign_id', as: 'deliveries' });
+MessageDelivery.belongsTo(MessageCampaign, { foreignKey: 'campaign_id', as: 'campaign' });
+MessageCampaign.belongsTo(User, { foreignKey: 'created_by', as: 'creator', constraints: false });
+MessageDelivery.belongsTo(User, { foreignKey: 'user_id', as: 'user', constraints: false });
 
 // ==========================================
 // 12. Additional relationships used by tutor/admin panels
@@ -353,6 +367,8 @@ export {
   Coupon,
   CouponUsage,
   StorePlan,
+  MasterClass,
+  MasterClassRegistration,
   StorePlanCourse,
   StorePlanUpgrade,
   Wishlist,
@@ -362,6 +378,9 @@ export {
   CommunityLike,
   Notification,
   Communication,
+  MessageCampaign,
+  MessageDelivery,
+  MessageOptOut,
   CmsPage,
   CmsContent,
   Setting,
@@ -410,6 +429,8 @@ export default {
   Coupon,
   CouponUsage,
   StorePlan,
+  MasterClass,
+  MasterClassRegistration,
   StorePlanCourse,
   StorePlanUpgrade,
   Wishlist,
@@ -419,6 +440,9 @@ export default {
   CommunityLike,
   Notification,
   Communication,
+  MessageCampaign,
+  MessageDelivery,
+  MessageOptOut,
   CmsPage,
   CmsContent,
   Setting,

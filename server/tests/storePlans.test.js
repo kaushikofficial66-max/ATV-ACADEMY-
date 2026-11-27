@@ -347,6 +347,27 @@ test('ordinary course products keep working exactly as before', async () => {
   assert.deepEqual(items.map((i) => Number(i.final_amount)), [11]);
 });
 
+test('admin can give a student a whole store plan (every plan course) or a single course', async () => {
+  const reg = await request(app).post('/api/v1/auth/register').send({ first_name: 'Gift', email: 'gift@test.local', password: 'Student123' });
+  assert.equal(reg.status, 201, reg.body.message);
+  const studentId = reg.body.data.user.id;
+  const url = `/api/v1/admin/students/${studentId}/enrollments`;
+
+  const give = await request(app).post(url).set(auth(state.admin)).send({ store_plan_id: state.plans.pro.id });
+  assert.equal(give.status, 201, give.body.message);
+  assert.match(give.body.message, /Pro/);
+  assert.deepEqual(await enrolled('gift@test.local'), [state.premiere, state.photoshop].sort((a, b) => a - b));
+
+  const again = await request(app).post(url).set(auth(state.admin)).send({ store_plan_id: state.plans.complete.id });
+  assert.equal(again.status, 201, again.body.message);
+  assert.match(again.body.message, /2 already enrolled/);
+  assert.deepEqual(await enrolled('gift@test.local'), [state.premiere, state.photoshop, state.aftereffects].sort((a, b) => a - b));
+
+  assert.equal((await request(app).post(url).set(auth(state.admin)).send({ course_id: state.python })).status, 201);
+  assert.equal((await request(app).post(url).set(auth(state.admin)).send({})).status, 422);
+  assert.equal((await request(app).post(url).set(auth(state.admin)).send({ store_plan_id: 999999 })).status, 404);
+});
+
 test('editing a plan changes future orders and updates the store product; deleting trashes it', async () => {
   const proId = state.plans.pro.id;
   // Pro now also includes After Effects, and the price goes up.

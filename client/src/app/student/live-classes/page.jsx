@@ -1,9 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'react-toastify';
-import { post, getErrorMessage } from '@/lib/api/client';
 import { EP } from '@/lib/api/endpoints';
+import { useJoinLiveClass } from '@/features/live-classes/useJoinLiveClass';
 import { Button, PageHeader, StatusBadge } from '@/components/ui';
 import ResourceList from '@/components/data/ResourceList';
 import { formatDateTime } from '@/lib/utils';
@@ -16,18 +15,7 @@ const SCOPES = [
 export default function StudentLiveClassesPage() {
   const [scope, setScope] = useState('upcoming');
 
-  const join = async (lc) => {
-    // Open the tab synchronously so pop-up blockers allow it.
-    const tab = window.open('', '_blank');
-    try {
-      const res = await post(EP.student.liveClassJoin(lc.id));
-      if (tab) tab.location.href = res.data.join_url;
-      else window.location.href = res.data.join_url;
-    } catch (err) {
-      tab?.close();
-      toast.error(getErrorMessage(err));
-    }
-  };
+  const { join, joiningId } = useJoinLiveClass();
 
   return (
     <>
@@ -67,7 +55,7 @@ export default function StudentLiveClassesPage() {
             render: (c) =>
               scope === 'upcoming' &&
               (c.can_join ? (
-                <Button size="sm" onClick={() => join(c)}>
+                <Button size="sm" onClick={() => join(c)} loading={joiningId === c.id}>
                   Join
                 </Button>
               ) : (

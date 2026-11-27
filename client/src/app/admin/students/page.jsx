@@ -81,33 +81,54 @@ export default function AdminStudentsPage() {
   );
 }
 
+/** Enrol in one course, or give a store plan (= every published course of the plan). Value "c:<id>" / "p:<id>". */
 function EnrollForm({ student, onDone }) {
-  const [courseId, setCourseId] = useState('');
+  const [target, setTarget] = useState('');
   const courses = useQuery({ queryKey: ['admin', 'course-options'], queryFn: () => get(EP.admin.courses, { status: 'published', limit: 100 }).then((r) => r.data.courses) });
-  const enroll = useApiMutation(() => post(EP.admin.enrollStudent(student.id), { course_id: Number(courseId) }), {
+  const plans = useQuery({ queryKey: ['admin', 'store-plan-options'], queryFn: () => get(EP.admin.storePlans).then((r) => r.data.plans) });
+  const [kind, id] = target.split(':');
+  const plan = kind === 'p' ? plans.data?.find((p) => String(p.id) === id) : null;
+  const enroll = useApiMutation(() => post(EP.admin.enrollStudent(student.id), kind === 'p' ? { store_plan_id: Number(id) } : { course_id: Number(id) }), {
     invalidate: [KEY, ['admin', 'enrollments']],
     onSuccess: onDone
   });
+  const activePlans = (plans.data || []).filter((p) => p.status === 'active');
 
   return (
     <form
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (courseId) enroll.mutate();
+        if (target) enroll.mutate();
       }}
     >
-      <Field label="Course" htmlFor="enroll_course" required>
-        <Select id="enroll_course" value={courseId} onChange={(e) => setCourseId(e.target.value)} required>
-          <option value="">Select a published course</option>
-          {courses.data?.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.title}
-            </option>
-          ))}
+      <Field label="Course or store plan" htmlFor="enroll_course" required>
+        <Select id="enroll_course" value={target} onChange={(e) => setTarget(e.target.value)} required>
+          <option value="">Select a course or a store plan</option>
+          {activePlans.length > 0 && (
+            <optgroup label="Store plans">
+              {activePlans.map((p) => (
+                <option key={p.id} value={`p:${p.id}`}>
+                  {p.name} ({p.courses.filter((c) => c.course_status === 'published').length} courses)
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <optgroup label="Courses">
+            {courses.data?.map((c) => (
+              <option key={c.id} value={`c:${c.id}`}>
+                {c.title}
+              </option>
+            ))}
+          </optgroup>
         </Select>
       </Field>
-      <Button type="submit" loading={enroll.isPending} disabled={!courseId}>
+      {plan && (
+        <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          Enrols in: {plan.courses.filter((c) => c.course_status === 'published').map((c) => c.title).join(', ') || 'no published courses'}
+        </p>
+      )}
+      <Button type="submit" loading={enroll.isPending} disabled={!target}>
         Enroll student
       </Button>
     </form>

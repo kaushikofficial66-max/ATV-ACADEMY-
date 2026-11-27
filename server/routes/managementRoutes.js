@@ -96,6 +96,7 @@ export const buildManagementRouter = () => {
   router.delete('/live-classes/:classId', id, live.deleteLiveClass);
   router.get('/live-classes/:classId/start', id, live.startLiveClass);
   router.get('/live-classes/:classId/attendance', id, live.getAttendance);
+  router.put('/live-classes/:classId/recording-url', id, validate(v.liveClassRecordingUrl), live.setRecordingUrl);
 
   return router;
 };

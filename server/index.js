@@ -15,6 +15,8 @@ import { connectDB, sequelize } from './config/database.js';
 import { swaggerUi, swaggerSpec, swaggerUiOptions } from './config/swagger.js';
 import apiRoutes from './routes/index.js';
 import { razorpayWebhook, woocommerceWebhook, atvSiteWebhook, atvSitePoke } from './controllers/webhookController.js';
+import { webinarGgWebhook, whatsappVerify, whatsappWebhook } from './controllers/integrationWebhookController.js';
+import { openJoinLink, unsubscribePage, unsubscribe } from './controllers/joinController.js';
 import { notFoundHandler, errorHandler } from './middlewares/errorHandler.js';
 import { UPLOAD_ROOT } from './middlewares/upload.js';
 import { initSocket } from './services/socketService.js';
@@ -67,6 +69,15 @@ app.post('/api/v1/webhooks/woocommerce', express.raw({ type: '*/*', limit: '2mb'
 app.post('/api/v1/webhooks/atv-site', express.raw({ type: '*/*', limit: '1mb' }), atvSiteWebhook);
 // Instant sync: the website tells the LMS "order N was just paid" (HMAC-signed, same secret as atv-site).
 app.post('/api/v1/webhooks/atv-site/poke', express.raw({ type: '*/*', limit: '16kb' }), atvSitePoke);
+// webinar.gg events (live class started, recording ready): secret key in the address and/or signed body.
+app.post('/api/v1/webhooks/webinar-gg', express.raw({ type: '*/*', limit: '1mb' }), webinarGgWebhook);
+// WhatsApp delivery reports and STOP replies (Meta, signed with the app secret).
+app.get('/api/v1/webhooks/whatsapp', whatsappVerify);
+app.post('/api/v1/webhooks/whatsapp', express.raw({ type: '*/*', limit: '2mb' }), whatsappWebhook);
+// Personal join links in reminder messages, and the unsubscribe link of admin emails (public, signed tokens).
+app.get('/api/v1/join/:token', openJoinLink);
+app.get('/api/v1/unsubscribe/:token', unsubscribePage);
+app.post('/api/v1/unsubscribe/:token', unsubscribe);
 
 // Compression is skipped for video streams (range responses).
 app.use(compression({ filter: (req, res) => !req.path.includes('/media/videos/') && compression.filter(req, res) }));

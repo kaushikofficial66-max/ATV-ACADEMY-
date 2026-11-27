@@ -62,7 +62,7 @@ export default function LockedCoursePage({ params }) {
       </Link>
 
       {/* Hero: clearly locked */}
-      <section className="rounded-2xl bg-gradient-to-br from-slate-700 via-slate-600 to-slate-500 p-5 text-white shadow-lg sm:rounded-3xl sm:p-8">
+      <section className="rounded-2xl bg-linear-to-br from-slate-700 via-slate-600 to-slate-500 p-5 text-white shadow-lg sm:rounded-3xl sm:p-8">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
           <Lock className="size-3.5" aria-hidden /> Locked
         </span>

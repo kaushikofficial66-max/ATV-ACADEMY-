@@ -18,7 +18,7 @@ const TUTOR_TRANSITIONS = {
   rejected: ['pending', 'draft'],
   pending: ['draft'],
   approved: ['published', 'draft'],
-  published: ['archived'],
+  published: [], // only an admin can archive a live course (it takes the store product off sale)
   archived: ['pending']
 };
 /**

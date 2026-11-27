@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'react-toastify';
 import { Plus } from 'lucide-react';
-import { get, post, patch, del, getErrorMessage } from '@/lib/api/client';
+import { get, post, put, patch, del, getErrorMessage } from '@/lib/api/client';
 import { EP, manage } from '@/lib/api/endpoints';
 import { Badge, Button, Field, Input, PageHeader, Select, StatusBadge, Textarea } from '@/components/ui';
 import Modal from '@/components/ui/Modal';
@@ -17,8 +17,10 @@ import { builderKeys } from '@/features/course-builder/keys';
 import { formatDateTime, fullName } from '@/lib/utils';
 import { useConfirm } from '@/components/feedback/ConfirmProvider';
 
-/** Schedule Zoom classes, start them as host, change status. */
-/** Where the automatic Zoom -> Vimeo recording of a class stands. */
+/** Schedule live classes on Zoom / webinar.gg / an own link, start them as host, change status. */
+export const PLATFORM_LABELS = { zoom: 'Zoom', webinar_gg: 'webinar.gg', manual: 'Own link' };
+
+/** Where the automatic recording -> Vimeo copy of a class stands. */
 const RECORDING = {
   pending: { tone: 'amber', label: 'Waiting for class to end' },
   uploading: { tone: 'blue', label: 'Uploading to Vimeo' },
@@ -29,7 +31,8 @@ const RECORDING = {
 function RecordingBadge({ liveClass: c }) {
   const info = RECORDING[c.recording_status];
   if (!info) return <span className="text-slate-400">-</span>;
-  const label = c.recording_status === 'pending' && c.status === 'completed' ? 'Processing at Zoom' : info.label;
+  const waitingFor = c.meeting_provider === 'webinar_gg' ? 'Waiting for webinar.gg' : c.meeting_provider === 'zoom' ? 'Processing at Zoom' : 'Waiting for the link';
+  const label = c.recording_status === 'pending' && c.status === 'completed' ? (c.external_recording_url ? 'Queued for Vimeo' : waitingFor) : info.label;
   return (
     <span title={c.recording_error || undefined}>
       <Badge tone={info.tone}>{label}</Badge>
@@ -42,6 +45,7 @@ export default function LiveClassesManage({ role }) {
   const key = builderKeys.liveClasses(role);
   const ask = useConfirm();
   const [creating, setCreating] = useState(false);
+  const [recordingFor, setRecordingFor] = useState(null);
   const setStatus = useApiMutation(({ id, status }) => patch(m.liveClassStatus(id), { status }), { invalidate: [key] });
   const remove = useApiMutation((id) => del(m.liveClass(id)), { invalidate: [key] });
 
@@ -50,6 +54,7 @@ export default function LiveClassesManage({ role }) {
     try {
       const res = await get(m.liveClassStart(lc.id));
       if (tab) tab.location.href = res.data.start_url;
+      if (res.data.provider === 'webinar_gg') toast.info('webinar.gg opened: sign in to your webinar.gg account there to host.');
     } catch (err) {
       tab?.close();
       toast.error(getErrorMessage(err));
@@ -73,7 +78,13 @@ export default function LiveClassesManage({ role }) {
         search={false}
         filters={[{ name: 'status', label: 'Status', options: ['scheduled', 'live', 'completed', 'cancelled'] }]}
         renderAbove={(data) =>
-          data && !data.zoom_configured && <p className="bg-amber-50 px-4 py-2 text-sm text-amber-800">Zoom is not configured - add meeting links manually or set Zoom credentials in Admin &gt; Settings.</p>
+          data &&
+          !data.platforms?.zoom &&
+          !data.platforms?.webinar_gg && (
+            <p className="bg-amber-50 px-4 py-2 text-sm text-amber-800">
+              Neither Zoom nor webinar.gg is set up - paste meeting links yourself, or connect a platform in Admin &gt; Settings (Zoom / Meetings).
+            </p>
+          )
         }
         empty="No live classes scheduled."
         columns={[
@@ -88,6 +99,16 @@ export default function LiveClassesManage({ role }) {
             }
           },
           { key: 'scheduled_start', header: 'Starts', render: (c) => formatDateTime(c.scheduled_start) },
+          {
+            key: 'platform',
+            header: 'Platform',
+            render: (c) => (
+              <Badge tone={c.meeting_provider === 'webinar_gg' ? 'blue' : c.meeting_provider === 'zoom' ? 'green' : 'gray'}>
+                {PLATFORM_LABELS[c.meeting_provider] || 'Zoom'}
+                {c.meeting_type === 'webinar' && c.meeting_provider === 'zoom' ? ' webinar' : ''}
+              </Badge>
+            )
+          },
           { key: 'status', header: 'Status', render: (c) => <StatusBadge status={c.status} /> },
           { key: 'recording', header: 'Recording', render: (c) => <RecordingBadge liveClass={c} /> },
           {
@@ -109,6 +130,11 @@ export default function LiveClassesManage({ role }) {
                     </Button>
                   </>
                 )}
+                {c.status !== 'cancelled' && c.recording_status !== 'uploading' && (c.meeting_provider !== 'zoom' || c.recording_status === 'failed') && (
+                  <Button size="sm" variant="ghost" title="Paste the MP4 link of the recording" onClick={() => setRecordingFor(c)}>
+                    Recording
+                  </Button>
+                )}
                 {c.status !== 'live' && (
                   <Button size="sm" variant="ghost" onClick={async () => (await ask({ title: 'Delete class?', message: 'This class will be deleted.', confirmLabel: 'Delete' })) && remove.mutate(c.id)}>
                     Delete
@@ -122,7 +148,43 @@ export default function LiveClassesManage({ role }) {
       <Modal open={creating} onClose={() => setCreating(false)} title="Schedule a live class" size="lg">
         {creating && <LiveClassForm role={role} onDone={() => setCreating(false)} />}
       </Modal>
+      <Modal open={Boolean(recordingFor)} onClose={() => setRecordingFor(null)} title={recordingFor ? `Recording - ${recordingFor.title}` : ''}>
+        {recordingFor && <RecordingLinkForm role={role} liveClass={recordingFor} onDone={() => setRecordingFor(null)} />}
+      </Modal>
     </>
+  );
+}
+
+/** Paste the MP4 link of a recording (webinar.gg download link, or any https MP4): it is copied to Vimeo into the course. */
+function RecordingLinkForm({ role, liveClass, onDone }) {
+  const m = manage(role);
+  const [url, setUrl] = useState(liveClass.external_recording_url || '');
+  const save = useApiMutation(() => put(m.liveClassRecordingUrl(liveClass.id), { url, replace: liveClass.recording_status === 'uploaded' }), {
+    invalidate: [builderKeys.liveClasses(role)],
+    onSuccess: onDone
+  });
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <p className="text-sm text-slate-600">
+        {liveClass.meeting_provider === 'webinar_gg'
+          ? 'webinar.gg normally sends the recording by itself after the class. If it did not arrive, copy the MP4 download link of the recording from webinar.gg and paste it here.'
+          : 'Paste the https link of the MP4 file of the recording.'}{' '}
+        It is copied to Vimeo and added to the class in the course, like an automatic recording.
+      </p>
+      {liveClass.recording_error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{liveClass.recording_error}</p>}
+      <Field label="MP4 link" htmlFor="rec_url" required>
+        <Input id="rec_url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://..." required />
+      </Field>
+      <Button type="submit" loading={save.isPending} disabled={!/^https:\/\//i.test(url)}>
+        Save recording link
+      </Button>
+    </form>
   );
 }
 
@@ -130,11 +192,29 @@ function LiveClassForm({ role, onDone }) {
   const m = manage(role);
   const isAdmin = role === 'admin';
   const { user } = useAuth();
+  // Always reload when the form opens: course assignments may have changed since the page loaded.
   const courses = useQuery({
     queryKey: builderKeys.courses(role).concat('options'),
-    queryFn: () => get(isAdmin ? EP.admin.courses : m.courses, { limit: 100 }).then((r) => r.data.courses)
+    queryFn: () => get(isAdmin ? EP.admin.courses : m.courses, { limit: 100 }).then((r) => r.data.courses),
+    staleTime: 0,
+    refetchOnMount: 'always'
   });
-  const [v, setV] = useState({ course_id: '', section_id: '', title: '', description: '', scheduled_start: '', scheduled_end: '', zoom_join_url: '' });
+  const courseHint = courses.isLoading
+    ? 'Loading courses...'
+    : courses.isError
+      ? `Could not load courses: ${getErrorMessage(courses.error)}`
+      : !courses.data?.length
+        ? isAdmin
+          ? 'There are no courses yet. Create a course first.'
+          : 'You are not assigned to any course yet. Ask an admin to add you as a tutor of the course (Admin > Courses > course > Tutors).'
+        : undefined;
+  const [v, setV] = useState({ course_id: '', section_id: '', title: '', description: '', scheduled_start: '', scheduled_end: '', zoom_join_url: '', meeting_provider: '', meeting_type: '' });
+  // Which platforms are connected, and the defaults from Settings > Meetings.
+  const platforms = useQuery({ queryKey: [...builderKeys.liveClasses(role), 'platforms'], queryFn: () => get(m.liveClasses, { limit: 1 }).then((r) => r.data.platforms) });
+  const p = platforms.data || {};
+  const fallback = [p.default_provider, 'zoom', 'webinar_gg'].find((x) => x && x !== 'manual' && p[x]) || 'manual';
+  const provider = v.meeting_provider || fallback;
+  const type = provider === 'webinar_gg' ? 'webinar' : v.meeting_type || p.default_type || 'meeting';
   const [picked, setPicked] = useState({ ids: [], mainId: null });
   const set = (k) => (e) => setV((s) => ({ ...s, [k]: e.target.value }));
 
@@ -169,7 +249,9 @@ function LiveClassForm({ role, onDone }) {
         section_id: v.section_id || undefined,
         scheduled_start: new Date(v.scheduled_start).toISOString(),
         scheduled_end: new Date(v.scheduled_end).toISOString(),
-        zoom_join_url: v.zoom_join_url || undefined,
+        zoom_join_url: provider === 'manual' ? v.zoom_join_url : undefined,
+        meeting_provider: provider,
+        meeting_type: type,
         tutor_ids: effective.ids,
         tutor_id: effective.mainId || undefined
       }),
@@ -184,9 +266,9 @@ function LiveClassForm({ role, onDone }) {
         save.mutate();
       }}
     >
-      <Field label="Course" htmlFor="lc_course" required className="sm:col-span-2">
+      <Field label="Course" htmlFor="lc_course" required className="sm:col-span-2" error={courses.isError ? courseHint : undefined} hint={courses.isError ? undefined : courseHint}>
         <Select id="lc_course" value={v.course_id} onChange={selectCourse} required>
-          <option value="">Select a course</option>
+          <option value="">{courses.isLoading ? 'Loading courses...' : 'Select a course'}</option>
           {courses.data?.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
@@ -258,9 +340,28 @@ function LiveClassForm({ role, onDone }) {
       <Field label="Description" htmlFor="lc_description" className="sm:col-span-2">
         <Textarea id="lc_description" rows={3} value={v.description} onChange={set('description')} />
       </Field>
-      <Field label="Meeting link" htmlFor="lc_url" hint="Leave empty to create a Zoom meeting automatically" className="sm:col-span-2">
-        <Input id="lc_url" type="url" value={v.zoom_join_url} onChange={set('zoom_join_url')} />
+      <Field label="Platform" htmlFor="lc_provider" hint={provider === 'manual' ? 'Paste the link of a meeting you created yourself.' : `The ${PLATFORM_LABELS[provider]} room is created automatically and its recording is copied to the course.`}>
+        <Select id="lc_provider" value={provider} onChange={set('meeting_provider')}>
+          <option value="zoom" disabled={!p.zoom}>
+            Zoom{p.zoom ? '' : ' (not set up)'}
+          </option>
+          <option value="webinar_gg" disabled={!p.webinar_gg}>
+            webinar.gg{p.webinar_gg ? '' : ' (not set up)'}
+          </option>
+          <option value="manual">Own link</option>
+        </Select>
       </Field>
+      <Field label="Type" htmlFor="lc_type" hint={provider === 'zoom' && type === 'webinar' ? 'Zoom webinars need the Zoom Webinar add-on.' : provider === 'webinar_gg' ? 'webinar.gg rooms are webinars.' : undefined}>
+        <Select id="lc_type" value={type} onChange={set('meeting_type')} disabled={provider !== 'zoom'}>
+          <option value="meeting">Meeting (everyone can talk)</option>
+          <option value="webinar">Webinar (host presents)</option>
+        </Select>
+      </Field>
+      {provider === 'manual' && (
+        <Field label="Meeting link" htmlFor="lc_url" required className="sm:col-span-2">
+          <Input id="lc_url" type="url" value={v.zoom_join_url} onChange={set('zoom_join_url')} placeholder="https://..." required />
+        </Field>
+      )}
       <div className="sm:col-span-2">
         <Button type="submit" loading={save.isPending} disabled={isAdmin && !effective.ids.length}>
           Schedule

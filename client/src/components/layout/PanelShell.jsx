@@ -65,7 +65,7 @@ function SidebarNav({ role, collapsed }) {
   const store = useStoreCommerce();
   const root = `/${role}`;
   return (
-    <nav className="scroll-thin flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-3 py-4" aria-label="Main">
+    <nav className="scroll-thin-dark flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-3 py-4" aria-label="Main">
       {NAVIGATION[role].filter((item) => !(store.enabled && item.hideInStoreMode) && !(item.storeModeOnly && !store.enabled)).map((item, i) => {
         if (item.section) {
           return (
@@ -73,7 +73,7 @@ function SidebarNav({ role, collapsed }) {
               {/* heading while open ... */}
               <p
                 className={cn(
-                  'overflow-hidden whitespace-nowrap px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 transition-[max-height,opacity,padding]',
+                  'overflow-hidden whitespace-nowrap px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-brand-300/60 transition-[max-height,opacity,padding]',
                   EASE,
                   collapsed ? 'max-h-0 pb-0 pt-0 opacity-0' : 'max-h-12 pb-1.5 pt-6 opacity-100'
                 )}
@@ -81,7 +81,7 @@ function SidebarNav({ role, collapsed }) {
                 {item.section}
               </p>
               {/* ... a thin divider while collapsed */}
-              <div className={cn('mx-3 bg-slate-100 transition-[height,margin,opacity]', EASE, collapsed ? 'my-3 h-px opacity-100' : 'my-0 h-0 opacity-0')} />
+              <div className={cn('mx-3 bg-white/10 transition-[height,margin,opacity]', EASE, collapsed ? 'my-3 h-px opacity-100' : 'my-0 h-0 opacity-0')} />
             </div>
           );
         }
@@ -95,11 +95,11 @@ function SidebarNav({ role, collapsed }) {
             title={collapsed ? item.label : undefined}
             className={cn(
               'group relative flex items-center rounded-lg py-2.5 pl-[17px] pr-3 text-sm font-medium transition-colors',
-              active ? 'bg-brand-50 text-brand-800' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              active ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]' : 'text-brand-100/75 hover:bg-white/5 hover:text-white'
             )}
           >
-            {active && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r bg-brand-600" aria-hidden />}
-            <item.icon className={cn('size-[18px] shrink-0', active ? 'text-brand-700' : 'text-slate-400 group-hover:text-slate-600')} aria-hidden />
+            {active && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r bg-accent-500 shadow-[0_0_12px_rgb(253_96_17/0.7)]" aria-hidden />}
+            <item.icon className={cn('size-[18px] shrink-0 transition-colors', active ? 'text-accent-400' : 'text-brand-300/70 group-hover:text-white')} aria-hidden />
             <Label collapsed={collapsed}>{item.label}</Label>
           </Link>
         );
@@ -112,14 +112,14 @@ function SidebarNav({ role, collapsed }) {
 function CollapseToggle({ collapsed, onToggle }) {
   const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
   return (
-    <div className="border-t border-slate-100 p-3">
+    <div className="border-t border-white/10 p-3">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={!collapsed}
         aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         title={collapsed ? 'Expand' : 'Collapse'}
-        className="flex w-full items-center rounded-lg py-2.5 pl-[17px] pr-3 text-sm font-medium text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
+        className="flex w-full items-center rounded-lg py-2.5 pl-[17px] pr-3 text-sm font-medium text-brand-200/70 transition-colors hover:bg-white/5 hover:text-white"
       >
         <Icon className="size-[18px] shrink-0" aria-hidden />
         <Label collapsed={collapsed}>Collapse</Label>
@@ -139,22 +139,28 @@ export default function PanelShell({ role, children }) {
   const toggle = () => writeCollapsed(!collapsed);
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="flex min-h-screen bg-slate-50 bg-[radial-gradient(60rem_20rem_at_100%_0%,rgb(25_98_208/0.06),transparent)]">
       {/* Desktop sidebar */}
-      <aside className={cn('sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-slate-200 bg-white transition-[width] lg:flex', EASE, collapsed ? 'w-[76px]' : 'w-64')}>
-        <div className="relative h-16 shrink-0 border-b border-slate-100">
+      <aside className={cn('bg-sidebar sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-brand-950 transition-[width] lg:flex', EASE, collapsed ? 'w-[76px]' : 'w-64')}>
+        <div className="relative h-16 shrink-0 border-b border-white/10">
           {/* full logo (open) and the small "AV" mark (collapsed) cross-fade in the same spot */}
           <div className={cn('absolute inset-y-0 left-5 right-5 flex items-center justify-between transition-opacity', EASE, collapsed ? 'pointer-events-none opacity-0' : 'opacity-100')} aria-hidden={collapsed}>
-            <Logo href={`/${role}`} imgClassName="h-9" />
-            {role !== 'student' && <span className="rounded-md bg-brand-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-700">{role}</span>}
+            <Logo href={`/${role}`} imgClassName="h-9" tone="light" />
+            {role !== 'student' && (
+              <span className="rounded-md bg-accent-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent-300 ring-1 ring-inset ring-accent-400/30">{role}</span>
+            )}
           </div>
           <Link
             href={`/${role}`}
             aria-label="Home"
             tabIndex={collapsed ? 0 : -1}
-            className={cn('absolute left-5 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg bg-brand-700 text-sm font-bold text-white transition-opacity', EASE, collapsed ? 'opacity-100' : 'pointer-events-none opacity-0')}
+            className={cn(
+              'absolute left-5 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg bg-linear-to-br from-accent-500 to-accent-700 text-sm font-bold text-white shadow-md shadow-accent-900/40 transition-opacity',
+              EASE,
+              collapsed ? 'opacity-100' : 'pointer-events-none opacity-0'
+            )}
           >
-            AT V
+            AV
           </Link>
         </div>
         <SidebarNav role={role} collapsed={collapsed} />
@@ -173,7 +179,7 @@ export default function PanelShell({ role, children }) {
             </button>
           </div>
         )}
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 lg:h-16" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200/80 bg-white/90 px-4 shadow-[0_1px_0_rgb(2_38_103/0.03)] backdrop-blur-md sm:px-6 lg:h-16" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
           <div className="lg:hidden">
             <Logo href={`/${role}`} imgClassName="h-7" />
           </div>

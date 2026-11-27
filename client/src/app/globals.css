@@ -1,18 +1,70 @@
 @import "tailwindcss";
 
-/* Brand palette (ATV purple, same as antarikshtv.com) - use as bg-brand-700, text-brand-800 ... */
+/*
+ * ATV brand palette, sampled from the Antariksh TV / ATV Academy creatives:
+ *   brand  - royal blue (the deep blue backdrop and its lit glow)
+ *   accent - saffron (the diya flame, logo flame, marigolds and corner swooshes)
+ *   gold   - the warm glow around the flame (highlights, gradient ends only)
+ * Use as bg-brand-700, text-accent-600, from-accent-500 ... Primary actions are blue,
+ * highlights / "light" moments (progress, key call-to-action) are saffron.
+ */
 @theme {
-  --color-brand-50: #f5f0ff;
-  --color-brand-100: #ebe3ff;
-  --color-brand-200: #d9c9fd;
-  --color-brand-300: #bda0fa;
-  --color-brand-400: #9d6df5;
-  --color-brand-500: #8143ec;
-  --color-brand-600: #6d28d9;
-  --color-brand-700: #5b21b6;
-  --color-brand-800: #4c1d95;
-  --color-brand-900: #3b1678;
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe6fe;
+  --color-brand-200: #bdd1fc;
+  --color-brand-300: #8fb2f7;
+  --color-brand-400: #5a8bef;
+  --color-brand-500: #2f6ae0;
+  --color-brand-600: #1962d0;
+  --color-brand-700: #0a45a9;
+  --color-brand-800: #023489;
+  --color-brand-900: #002667;
+  --color-brand-950: #061a4a;
+
+  --color-accent-50: #fff6ed;
+  --color-accent-100: #ffead5;
+  --color-accent-200: #ffd0a8;
+  --color-accent-300: #ffae6f;
+  --color-accent-400: #ff8434;
+  --color-accent-500: #fd6011;
+  --color-accent-600: #ed4e04;
+  --color-accent-700: #c43a06;
+  --color-accent-800: #9b2f0d;
+  --color-accent-900: #7d290e;
+
+  --color-gold-300: #ffd27a;
+  --color-gold-400: #ffb547;
+
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Poster backdrop: lit royal blue at the top fading to deep blue (hero panels, auth screen). */
+@utility bg-hero {
+  background-color: var(--color-brand-800);
+  background-image:
+    radial-gradient(120% 80% at 50% -10%, rgb(25 98 208 / 0.95) 0%, rgb(25 98 208 / 0) 60%),
+    linear-gradient(160deg, var(--color-brand-700) 0%, var(--color-brand-800) 55%, var(--color-brand-900) 100%);
+}
+
+/* Desktop sidebar: deep navy with a faint blue light at the top. */
+@utility bg-sidebar {
+  background-color: var(--color-brand-950);
+  background-image:
+    radial-gradient(140% 40% at 0% 0%, rgb(25 98 208 / 0.35) 0%, rgb(25 98 208 / 0) 70%),
+    linear-gradient(180deg, #0a2463 0%, var(--color-brand-950) 100%);
+}
+
+/* Diya glow: a soft saffron light, for decorative orbs behind hero content. */
+@utility bg-diya-glow {
+  background-image: radial-gradient(closest-side, rgb(255 181 71 / 0.55), rgb(253 96 17 / 0.25) 55%, rgb(253 96 17 / 0) 100%);
+}
+
+/* Gold-to-saffron text, for one highlighted phrase per heading. */
+@utility text-gold-gradient {
+  background-image: linear-gradient(90deg, var(--color-gold-400), var(--color-accent-500));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 html {
@@ -57,6 +109,18 @@ body {
 .scroll-thin {
   scrollbar-width: thin;
   scrollbar-color: #cbd5e1 transparent;
+}
+.scroll-thin-dark {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.15) transparent;
+}
+
+/* Saffron corner swoosh from the creatives (decorative; place with absolute positioning). */
+.swoosh {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, var(--color-accent-500), var(--color-accent-600));
 }
 
 /* Rich text from the CMS (static pages, course descriptions) */

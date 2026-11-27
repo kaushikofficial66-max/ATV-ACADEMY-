@@ -31,22 +31,22 @@ const layout = async (title, bodyHtml, { logoUrl = '' } = {}) => {
   const siteName = await getSetting('site_name');
   return `<!doctype html><html><body style="margin:0;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1f2933">
   <table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 0"><tr><td align="center">
-  <table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:8px;overflow:hidden">
-  <tr><td style="background:#5b21b6;color:#fff;padding:18px 24px;font-size:20px;font-weight:bold">${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(siteName)}" height="40" style="display:block;height:40px;width:auto;border:0">` : escapeHtml(siteName)}</td></tr>
+  <table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 2px 12px rgba(2,38,103,.08)">
+  <tr><td style="background:#023489;background-image:linear-gradient(160deg,#0a45a9,#023489 60%,#002667);border-bottom:4px solid #fd6011;color:#fff;padding:18px 24px;font-size:20px;font-weight:bold">${logoUrl ? `<span style="display:inline-block;background:#fff;border-radius:8px;padding:6px 12px"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(siteName)}" height="34" style="display:block;height:34px;width:auto;border:0"></span>` : escapeHtml(siteName)}</td></tr>
   <tr><td style="padding:24px"><h2 style="margin-top:0;font-size:18px">${escapeHtml(title)}</h2>${bodyHtml}</td></tr>
   <tr><td style="padding:16px 24px;font-size:12px;color:#7b8794;border-top:1px solid #e4e7eb">This email was sent by ${escapeHtml(siteName)}.</td></tr>
   </table></td></tr></table></body></html>`;
 };
 
 const button = (url, label) =>
-  `<p style="margin:24px 0"><a href="${escapeHtml(url)}" style="background:#5b21b6;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">${escapeHtml(label)}</a></p>
+  `<p style="margin:24px 0"><a href="${escapeHtml(url)}" style="background:#0a45a9;color:#fff;padding:12px 22px;border-radius:8px;font-weight:bold;text-decoration:none;display:inline-block">${escapeHtml(label)}</a></p>
    <p style="font-size:12px;color:#7b8794">If the button does not work, copy this link into your browser:<br>${escapeHtml(url)}</p>`;
 
 /**
  * Sends an email. Returns { sent, messageId?, error? } and never throws, so
  * callers (registration, notifications) are not broken by SMTP outages.
  */
-export const sendMail = async ({ to, subject, html, text, attachments }) => {
+export const sendMail = async ({ to, subject, html, text, attachments, headers }) => {
   try {
     const { transporter: tx, cfg } = await getTransporter();
     if (!tx) {
@@ -60,7 +60,8 @@ export const sendMail = async ({ to, subject, html, text, attachments }) => {
       subject,
       html,
       text,
-      ...(attachments?.length ? { attachments } : {})
+      ...(attachments?.length ? { attachments } : {}),
+      ...(headers && { headers })
     });
     return { sent: true, messageId: info.messageId };
   } catch (error) {
@@ -77,6 +78,26 @@ export const sendPlainMessage = async ({ to, subject, message }) =>
     text: message,
     html: await layout(subject, `<div style="line-height:1.6">${escapeHtml(message).replace(/\n/g, '<br>')}</div>`)
   });
+
+/**
+ * Message with an optional button (join link) and an optional unsubscribe link (admin broadcasts).
+ * Text is escaped; links in the text become clickable.
+ */
+export const sendBrandedMessage = async ({ to, subject, message, buttonUrl = '', buttonLabel = 'Open', unsubscribeUrl = '' }) => {
+  const body = escapeHtml(message)
+    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#0a45a9">$1</a>')
+    .replace(/\n/g, '<br>');
+  const footer = unsubscribeUrl
+    ? `<p style="margin-top:28px;font-size:12px;color:#7b8794">Don't want these emails? <a href="${escapeHtml(unsubscribeUrl)}" style="color:#7b8794">Unsubscribe</a>.</p>`
+    : '';
+  return sendMail({
+    to,
+    subject,
+    text: `${message}${buttonUrl ? `\n\n${buttonLabel}: ${buttonUrl}` : ''}${unsubscribeUrl ? `\n\nUnsubscribe: ${unsubscribeUrl}` : ''}`,
+    html: await layout(subject, `<div style="line-height:1.6">${body}</div>${buttonUrl ? button(buttonUrl, buttonLabel) : ''}${footer}`),
+    ...(unsubscribeUrl && { headers: { 'List-Unsubscribe': `<${unsubscribeUrl}>` } })
+  });
+};
 
 export const sendVerificationEmail = async (user, url) =>
   sendMail({
@@ -134,6 +155,7 @@ export default {
   sendMail,
   sendInvoiceEmail,
   sendPlainMessage,
+  sendBrandedMessage,
   sendVerificationEmail,
   sendPasswordResetEmail,
   sendNotificationEmail,

@@ -26,6 +26,8 @@ import { testConnection as testWooCommerceConnection } from '../../services/wooc
 import { sendMail } from '../../services/mailService.js';
 import { sendWhatsAppMessage } from '../../services/whatsappService.js';
 import { isZoomConfigured, getMeetingStartUrl } from '../../services/zoomService.js';
+import { isWebinarGgConfigured, testConnection as testWebinarGg, webhookUrl as webinarGgWebhookUrl } from '../../services/webinarGgService.js';
+import { platformStatus } from '../../services/meetingService.js';
 import { toCsv } from '../../utils/csv.js';
 import { getStorageDriver } from '../../services/storageDriver.js';
 import { isVimeoConfigured, testVimeoConnection } from '../../services/vimeoService.js';
@@ -578,6 +580,23 @@ export const testZoomSettings = async (req, res) => {
 };
 
 /**
+ * POST /admin/settings/meetings/test - checks the webinar.gg token and shows the webhook address to paste in webinar.gg
+ * (it carries a secret key, so it is only shown here).
+ */
+export const testMeetingsSettings = async (req, res) => {
+  const status = await platformStatus();
+  if (!(await isWebinarGgConfigured())) {
+    throw ApiError.badRequest(`Add the webinar.gg API token (webinar.gg > Settings > Integrations) to test it. Zoom: ${status.zoom ? 'configured' : 'not configured'}.`);
+  }
+  await testWebinarGg();
+  const url = await webinarGgWebhookUrl();
+  return successResponse(res, {
+    message: `webinar.gg token is valid. In webinar.gg > Settings > Webhooks, add this address for the events webinar.started and webinar.recording.created: ${url}`,
+    data: { webinar_gg: true, zoom: status.zoom, webhook_url: url }
+  });
+};
+
+/**
  * POST /admin/settings/storage/test - checks Vimeo (videos) and Cloudflare R2 (files).
  * Each service is reported separately so one misconfiguration is easy to spot.
  */
@@ -647,5 +666,6 @@ export default {
   saveSettings,
   testEmailSettings,
   testWhatsAppSettings,
-  testZoomSettings
+  testZoomSettings,
+  testMeetingsSettings
 };

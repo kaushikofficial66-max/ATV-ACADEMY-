@@ -33,7 +33,9 @@ import {
   LectureProgress,
   ProgressActivity,
   RecordedVideo,
-  LiveClassTutor
+  LiveClassTutor,
+  StorePlan,
+  StorePlanCourse
 } from '../../models/index.js';
 import { successResponse } from '../../utils/apiResponse.js';
 import ApiError from '../../utils/ApiError.js';
@@ -320,15 +322,39 @@ export const updateUserStatus = async (req, res) => {
 };
 
 /**
- * POST /admin/students/:studentId/enrollments { course_id, expires_at? }
- * Manual enrollment (complimentary / offline payment).
+ * POST /admin/students/:id/enrollments { course_id } or { store_plan_id }
+ * A store plan enrols the student in every published course of the plan (free, no order). Having all
+ * the courses of a plan counts as owning it, so the student sees upgrades to the bigger plans.
  */
 export const enrollStudent = async (req, res) => {
   const student = await findUserWithRole(req.params.studentId, 'student');
+  const expiresAt = req.body.expires_at || null;
+
+  if (req.body.store_plan_id) {
+    const plan = await StorePlan.findByPk(req.body.store_plan_id, {
+      include: [{ model: StorePlanCourse, as: 'planCourses', include: [{ model: Course, as: 'course', attributes: ['id', 'title', 'status'] }] }]
+    });
+    if (!plan) throw ApiError.notFound('Store plan not found.');
+    const courses = (plan.planCourses || []).map((l) => l.course).filter((c) => c && c.status === 'published');
+    if (!courses.length) throw ApiError.badRequest(`"${plan.name}" has no published courses.`);
+    const results = await sequelize.transaction(async (transaction) => {
+      const out = [];
+      for (const c of courses) out.push(await enrollUser(student.id, c.id, { expiresAt, transaction }));
+      return out;
+    });
+    const added = results.filter((r) => r.created).length;
+    return successResponse(res, {
+      statusCode: added ? 201 : 200,
+      message: `"${plan.name}" given: ${courses.map((c) => c.title).join(', ')}${added < courses.length ? ` (${courses.length - added} already enrolled)` : ''}.`,
+      data: { enrollments: results.map((r) => r.enrollment) }
+    });
+  }
+
+  if (!req.body.course_id) throw ApiError.badRequest('Pick a course or a store plan.');
   const course = await Course.findByPk(req.body.course_id);
   if (!course) throw ApiError.notFound('Course not found.');
   const { enrollment, created } = await sequelize.transaction((transaction) =>
-    enrollUser(student.id, course.id, { expiresAt: req.body.expires_at || null, transaction })
+    enrollUser(student.id, course.id, { expiresAt, transaction })
   );
   return successResponse(res, {
     statusCode: created ? 201 : 200,

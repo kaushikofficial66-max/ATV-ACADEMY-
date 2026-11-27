@@ -163,7 +163,16 @@ test('tutor course builder, videos, resources, quiz, project and admin approval'
     .field('level', 'beginner');
   assert.equal(course.status, 201, course.body.message);
   assert.equal(course.body.data.course.status, 'draft');
+  assert.equal(Number(course.body.data.course.price), 0, 'only an admin sets prices: a tutor course starts free');
   state.courseId = course.body.data.course.id;
+
+  const tutorPrice = await request(app).put(`/api/v1/tutor/courses/${state.courseId}`).set(auth(state.tutor)).send({ price: 5 });
+  assert.equal(tutorPrice.status, 200, tutorPrice.body.message);
+  assert.match(tutorPrice.body.message, /only an admin can set prices/);
+  assert.equal(Number(tutorPrice.body.data.course.price), 0);
+  const adminPrice = await request(app).put(`/api/v1/admin/courses/${state.courseId}`).set(auth(state.admin)).send({ price: 999, discount_price: 499 });
+  assert.equal(adminPrice.status, 200, adminPrice.body.message);
+  assert.equal(Number(adminPrice.body.data.course.discount_price), 499);
 
   const notMine = await request(app).put(`/api/v1/tutor/courses/${state.courseId}`).set(auth(state.tutor2)).send({ title: 'Hijacked' });
   assert.equal(notMine.status, 403, 'tutors must not edit courses they are not assigned to');
@@ -649,4 +658,33 @@ test('razorpay: signature-verified payment and webhook fulfil orders idempotentl
   assert.equal(orderC.status, 'paid');
   const payC = await Payment.findOne({ where: { gateway_order_id: 'order_C' } });
   assert.equal(payC.payment_method, 'upi');
+});
+
+test('tutor limits: no archiving a live course, no deleting its recordings, no student phone numbers', async () => {
+  const course = await request(app).get(`/api/v1/tutor/courses/${state.courseId}`).set(auth(state.tutor));
+  assert.equal(course.body.data.course.status, 'published');
+
+  const archive = await request(app).patch(`/api/v1/tutor/courses/${state.courseId}/status`).set(auth(state.tutor)).send({ status: 'archived' });
+  assert.equal(archive.status, 403, 'archiving takes the store product off sale: admin only');
+
+  const delVideo = await request(app).delete(`/api/v1/tutor/videos/${state.videoId}`).set(auth(state.tutor));
+  assert.equal(delVideo.status, 403, delVideo.body.message);
+  assert.match(delVideo.body.message, /Unpublish the video/);
+  const delSection = await request(app).delete(`/api/v1/tutor/sections/${state.sectionId}`).set(auth(state.tutor));
+  assert.equal(delSection.status, 403, 'a module with videos stays');
+  const hide = await request(app).put(`/api/v1/tutor/videos/${state.videoId}`).set(auth(state.tutor)).send({ status: 'unpublished' });
+  assert.equal(hide.status, 200, hide.body.message);
+  await request(app).put(`/api/v1/tutor/videos/${state.videoId}`).set(auth(state.tutor)).send({ status: 'published' });
+
+  const students = await request(app).get('/api/v1/tutor/students').set(auth(state.tutor));
+  assert.equal(students.status, 200);
+  const adminView = await request(app).get(`/api/v1/admin/students/${state.studentId}`).set(auth(state.admin));
+  const phone = adminView.body.data.student?.phone || adminView.body.data.profile?.phone;
+  assert.ok(phone, 'the admin still sees the phone number');
+  assert.ok(JSON.stringify(students.body.data).includes('student@test.local'), 'the student is in the tutor list');
+  assert.ok(!JSON.stringify(students.body.data).includes(phone), 'tutor list has no phone numbers');
+  const details = await request(app).get(`/api/v1/tutor/students/${state.studentId}`).set(auth(state.tutor));
+  assert.equal(details.status, 200, details.body.message);
+  assert.equal(details.body.data.student.phone, undefined);
+  assert.ok(details.body.data.student.email);
 });

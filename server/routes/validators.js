@@ -116,16 +116,24 @@ export const v = {
     body('title').trim().notEmpty().withMessage('Title is required.').isLength({ max: 255 }),
     body('scheduled_start').isISO8601().withMessage('scheduled_start must be an ISO date-time.'),
     body('scheduled_end').isISO8601().withMessage('scheduled_end must be an ISO date-time.'),
-    body('zoom_join_url').optional({ values: 'falsy' }).isURL().withMessage('zoom_join_url must be a URL.')
+    body('zoom_join_url').optional({ values: 'falsy' }).isURL().withMessage('zoom_join_url must be a URL.'),
+    body('meeting_provider').optional({ values: 'falsy' }).isIn(['zoom', 'webinar_gg', 'manual']).withMessage('meeting_provider must be zoom, webinar_gg or manual.'),
+    body('meeting_type').optional({ values: 'falsy' }).isIn(['meeting', 'webinar']).withMessage('meeting_type must be meeting or webinar.')
   ],
   liveClassUpdate: [
     body('scheduled_start').optional().isISO8601(),
     body('scheduled_end').optional().isISO8601(),
     body('zoom_join_url').optional({ values: 'falsy' }).isURL()
   ],
+  liveClassRecordingUrl: [body('url').trim().isURL({ protocols: ['https'], require_protocol: true }).withMessage('Paste the https:// link of the MP4 file.')],
   liveClassStatus: [body('status').isIn(['scheduled', 'live', 'completed', 'cancelled']).withMessage('Invalid status.')],
 
   courseIdBody: [requiredId('course_id')],
+  enrollBody: [
+    body('course_id').optional({ values: 'null' }).isInt({ min: 1 }).withMessage('course_id must be an id.'),
+    body('store_plan_id').optional({ values: 'null' }).isInt({ min: 1 }).withMessage('store_plan_id must be an id.'),
+    body().custom((b) => Boolean(b?.course_id || b?.store_plan_id)).withMessage('Pick a course or a store plan.')
+  ],
   progress: [
     body('watched_seconds').optional().isFloat({ min: 0 }).withMessage('watched_seconds must be >= 0.'),
     body('position_seconds').optional().isFloat({ min: 0 }),

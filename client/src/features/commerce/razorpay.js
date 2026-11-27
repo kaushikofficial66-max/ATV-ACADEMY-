@@ -36,7 +36,7 @@ export async function payWithRazorpay(payment) {
       name: payment.name,
       description: payment.description,
       prefill: payment.prefill,
-      theme: { color: '#1d4ed8' },
+      theme: { color: '#0a45a9' },
       handler: (response) => post(EP.student.verifyPayment, response).then(resolve, reject),
       modal: {
         ondismiss: () => reject(Object.assign(new Error('Payment cancelled.'), { dismissed: true }))

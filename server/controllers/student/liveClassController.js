@@ -5,24 +5,13 @@ import ApiError from '../../utils/ApiError.js';
 import { getPagination } from '../../utils/pagination.js';
 import { serializeLiveClassForStudent } from '../../utils/serializers.js';
 import { getAccessEnrollment, ACCESS_STATUSES } from '../../services/accessService.js';
-import { recordProgressActivity } from '../../services/progressService.js';
-import { getSetting } from '../../services/settingsService.js';
+import { joinWindow, recordLiveClassJoin } from '../../services/liveClassService.js';
+import { joinUrlFor, roomOfLiveClass, PROVIDER_LABELS } from '../../services/meetingService.js';
 
 const INCLUDES = [
   { model: Course, as: 'course', attributes: ['id', 'title', 'slug', 'thumbnail_url'] },
   { model: User, as: 'tutor', attributes: ['id', 'first_name', 'last_name', 'profile_image'] }
 ];
-
-/** Join is allowed from N minutes before start until the scheduled end (or while live). */
-const joinWindow = async (liveClass) => {
-  const minutes = Number(await getSetting('live_class_join_window_minutes')) || 15;
-  const opensAt = new Date(new Date(liveClass.scheduled_start).getTime() - minutes * 60 * 1000);
-  const now = new Date();
-  const canJoin =
-    liveClass.status === 'live' ||
-    (liveClass.status === 'scheduled' && now >= opensAt && now <= new Date(liveClass.scheduled_end));
-  return { can_join: canJoin, join_opens_at: opensAt };
-};
 
 const enrolledCourseIds = async (userId) =>
   (
@@ -87,8 +76,8 @@ export const getLiveClass = async (req, res) => {
 };
 
 /**
- * POST /student/live-classes/:classId/join - returns the Zoom join URL
- * (open it in a new tab) and records attendance.
+ * POST /student/live-classes/:classId/join - returns the join URL (Zoom / webinar.gg personal link / own link;
+ * open it in a new tab) and records attendance.
  */
 export const joinLiveClass = async (req, res) => {
   const liveClass = await LiveClass.findByPk(req.params.classId);
@@ -104,22 +93,19 @@ export const joinLiveClass = async (req, res) => {
   if (!win.can_join) {
     throw new ApiError(403, `You can join from ${win.join_opens_at.toISOString()} until the class ends.`, [{ field: 'join_opens_at', value: win.join_opens_at }]);
   }
-  if (!liveClass.zoom_join_url) throw ApiError.badRequest('The meeting link has not been added yet. Please try again shortly.');
+  const room = roomOfLiveClass(liveClass);
+  // webinar.gg: a personal link with the student's name, valid for a few minutes.
+  const joinUrl = await joinUrlFor(room, req.user);
 
-  const [participant] = await LiveClassParticipant.findOrCreate({
-    where: { live_class_id: liveClass.id, user_id: req.user.id },
-    defaults: { live_class_id: liveClass.id, user_id: req.user.id }
-  });
-  await participant.update({ attendance_status: 'joined', joined_at: participant.joined_at || new Date() });
-
-  // 90% completion rule: joining a live class adds the progress increment (up to the cap).
-  const progress = await recordProgressActivity({ enrollment, type: 'live_class_join', referenceId: liveClass.id });
+  // Attendance + 90% completion rule: joining a live class adds the progress increment (up to the cap).
+  const progress = await recordLiveClassJoin(liveClass, req.user.id, enrollment);
 
   return successResponse(res, {
-    message: 'Opening Zoom in a new tab.',
+    message: `Opening ${PROVIDER_LABELS[room.provider] === 'Own link' ? 'the class' : PROVIDER_LABELS[room.provider]} in a new tab.`,
     data: {
-      join_url: liveClass.zoom_join_url,
-      meeting_id: liveClass.zoom_meeting_id,
+      join_url: joinUrl,
+      provider: room.provider,
+      meeting_id: room.provider === 'zoom' ? liveClass.zoom_meeting_id : null,
       password: liveClass.password,
       open_in_new_tab: true,
       progress_counted: progress.counted,

@@ -7,11 +7,16 @@ import { cn, initials, assetUrl, humanize } from '@/lib/utils';
 import { STATUS_TONE } from '@/config/constants';
 
 const BUTTON_VARIANTS = {
-  primary: 'bg-brand-700 text-white hover:bg-brand-800 focus-visible:ring-brand-500',
-  secondary: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus-visible:ring-brand-500',
-  danger: 'bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-500',
-  ghost: 'text-slate-600 hover:bg-slate-100 focus-visible:ring-brand-500',
-  link: 'text-brand-700 hover:underline px-0 py-0'
+  primary:
+    'bg-linear-to-b from-brand-600 to-brand-700 text-white shadow-sm shadow-brand-900/25 hover:from-brand-700 hover:to-brand-800 hover:shadow-md hover:shadow-brand-900/20 focus-visible:ring-brand-500',
+  // Saffron call-to-action (the "diya" moment): use sparingly, one per screen.
+  accent:
+    'bg-linear-to-b from-accent-600 to-accent-700 text-white shadow-sm shadow-accent-800/30 hover:from-accent-700 hover:to-accent-800 hover:shadow-md hover:shadow-accent-800/25 focus-visible:ring-accent-500',
+  secondary:
+    'bg-white text-slate-700 border border-slate-200 shadow-sm hover:border-brand-200 hover:bg-brand-50/60 hover:text-brand-800 focus-visible:ring-brand-500',
+  danger: 'bg-red-600 text-white shadow-sm hover:bg-red-700 focus-visible:ring-red-500',
+  ghost: 'text-slate-600 hover:bg-brand-50/70 hover:text-brand-800 focus-visible:ring-brand-500',
+  link: 'text-brand-700 hover:text-brand-800 hover:underline px-0 py-0'
 };
 const BUTTON_SIZES = { sm: 'h-8 px-3 text-sm', md: 'h-10 px-4 text-sm', lg: 'h-12 px-6 text-base' };
 
@@ -21,7 +26,7 @@ export const Button = forwardRef(function Button(
   ref
 ) {
   const classes = cn(
-    'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-60 disabled:pointer-events-none',
+    'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-60 disabled:pointer-events-none',
     BUTTON_VARIANTS[variant],
     variant !== 'link' && BUTTON_SIZES[size],
     className
@@ -42,7 +47,7 @@ export const Button = forwardRef(function Button(
 });
 
 const fieldBase =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 disabled:bg-slate-100';
+  'w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-xs transition-[border-color,box-shadow] placeholder:text-slate-400 hover:border-slate-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15 disabled:bg-slate-100';
 
 export const Input = forwardRef(function Input({ className, invalid, ...props }, ref) {
   return <input ref={ref} className={cn(fieldBase, 'h-10', invalid && 'border-red-500', className)} {...props} />;
@@ -78,7 +83,7 @@ export function Field({ label, htmlFor, error, hint, required, className, childr
 
 export function Card({ className, children, ...props }) {
   return (
-    <div className={cn('rounded-xl border border-slate-200 bg-white shadow-sm', className)} {...props}>
+    <div className={cn('rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgb(2_38_103/0.04),0_4px_12px_-4px_rgb(2_38_103/0.08)]', className)} {...props}>
       {children}
     </div>
   );
@@ -99,7 +104,8 @@ export function CardHeader({ title, description, action, className }) {
 const TONES = {
   green: 'bg-green-50 text-green-700 ring-green-600/20',
   amber: 'bg-amber-50 text-amber-800 ring-amber-600/20',
-  blue: 'bg-blue-50 text-blue-700 ring-blue-600/20',
+  blue: 'bg-brand-50 text-brand-700 ring-brand-600/20',
+  accent: 'bg-accent-50 text-accent-700 ring-accent-600/20',
   red: 'bg-red-50 text-red-700 ring-red-600/20',
   gray: 'bg-slate-50 text-slate-600 ring-slate-500/20'
 };
@@ -120,7 +126,7 @@ export function Avatar({ user, src, size = 36, className }) {
     <img src={url} alt="" width={size} height={size} className={cn('rounded-full object-cover', className)} style={{ width: size, height: size }} />
   ) : (
     <span
-      className={cn('inline-flex items-center justify-center rounded-full bg-brand-100 font-semibold text-brand-800', className)}
+      className={cn('inline-flex items-center justify-center rounded-full bg-linear-to-br from-brand-500 to-brand-800 font-semibold text-white ring-2 ring-white', className)}
       style={{ width: size, height: size, fontSize: size * 0.38 }}
     >
       {initials(user)}
@@ -130,15 +136,15 @@ export function Avatar({ user, src, size = 36, className }) {
 
 export function StatCard({ label, value, icon: Icon, hint, href }) {
   const body = (
-    <Card className="flex items-center gap-3 p-4 transition hover:shadow-md sm:gap-4 sm:p-5">
+    <Card className={cn('flex items-center gap-3 p-4 transition duration-200 sm:gap-4 sm:p-5', href && 'hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-lg hover:shadow-brand-900/5')}>
       {Icon && (
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 sm:size-11">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-brand-50 to-brand-100 text-brand-700 ring-1 ring-brand-100 sm:size-11">
           <Icon className="size-5" aria-hidden />
         </span>
       )}
       <div className="min-w-0">
         <p className="text-sm text-slate-500">{label}</p>
-        <p className="truncate text-xl font-semibold text-slate-900 sm:text-2xl">{value}</p>
+        <p className="truncate text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{value}</p>
         {hint && <p className="text-xs text-slate-500">{hint}</p>}
       </div>
     </Card>
@@ -150,7 +156,7 @@ export function ProgressBar({ value = 0, className }) {
   const pct = Math.max(0, Math.min(100, Number(value) || 0));
   return (
     <div className={cn('h-2 w-full overflow-hidden rounded-full bg-slate-100', className)} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-      <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${pct}%` }} />
+      <div className="h-full rounded-full bg-linear-to-r from-accent-600 to-gold-400 transition-all" style={{ width: `${pct}%` }} />
     </div>
   );
 }
@@ -163,10 +169,10 @@ export function DataTable({ columns, rows = [], rowKey = 'id', empty = 'No recor
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full divide-y divide-slate-200 text-sm">
-        <thead className="bg-slate-50">
+        <thead className="bg-slate-50/80">
           <tr>
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={cn('px-4 py-3 text-left font-medium text-slate-600', c.className)}>
+              <th key={c.key} scope="col" className={cn('px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500', c.className)}>
                 {c.header}
               </th>
             ))}
@@ -181,7 +187,7 @@ export function DataTable({ columns, rows = [], rowKey = 'id', empty = 'No recor
             </tr>
           ) : (
             rows.map((row) => (
-              <tr key={row[rowKey]} className={cn(onRowClick && 'cursor-pointer hover:bg-slate-50')} onClick={onRowClick ? () => onRowClick(row) : undefined}>
+              <tr key={row[rowKey]} className={cn('transition-colors hover:bg-brand-50/40', onRowClick && 'cursor-pointer')} onClick={onRowClick ? () => onRowClick(row) : undefined}>
                 {columns.map((c) => (
                   <td key={c.key} className={cn('px-4 py-3 text-slate-700', c.className)}>
                     {c.render ? c.render(row) : row[c.key]}
@@ -221,7 +227,7 @@ export function PageHeader({ title, description, actions }) {
   return (
     <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900 sm:text-2xl">{title}</h1>
+        <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
         {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -237,7 +243,7 @@ export function ProgressRing({ value = 0, size = 56, stroke = 5, className, labe
   return (
     <div className={cn('relative inline-flex shrink-0 items-center justify-center', className)} style={{ width: size, height: size }} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
       <svg width={size} height={size} className="-rotate-90" aria-hidden>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-brand-100" />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-accent-100" />
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -247,7 +253,7 @@ export function ProgressRing({ value = 0, size = 56, stroke = 5, className, labe
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c - (pct / 100) * c}
-          className="stroke-brand-600 transition-[stroke-dashoffset] duration-500"
+          className="stroke-accent-500 transition-[stroke-dashoffset] duration-500"
         />
       </svg>
       {label && <span className="absolute text-[11px] font-bold text-slate-800">{Math.round(pct)}%</span>}

@@ -14,8 +14,8 @@ export const metadata = {
   robots: { index: false, follow: false }
 };
 
-/** Mobile: fit the screen, extend into the notch area, purple browser bar on Android. */
-export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#5b21b6' };
+/** Mobile: fit the screen, extend into the notch area, brand-blue browser bar on Android. */
+export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#023489' };
 
 export default function RootLayout({ children }) {
   return (

@@ -1,6 +1,8 @@
 import { Op } from 'sequelize';
 import { LiveClass, LiveClassParticipant, Enrollment, Lecture, CourseSection, RecordedVideo } from '../models/index.js';
 import ApiError from '../utils/ApiError.js';
+import { getSetting } from './settingsService.js';
+import { recordProgressActivity } from './progressService.js';
 
 /**
  * After a class ends: enrolled students without a join record are recorded
@@ -74,4 +76,26 @@ export const removeClassLectureIfEmpty = async (liveClass) => {
   }
 };
 
-export default { markAbsentees, assertClassSection, createClassLecture, syncClassLecture, removeClassLectureIfEmpty };
+/** Join is allowed from N minutes before start until the scheduled end (or while live). */
+export const joinWindow = async (liveClass) => {
+  const minutes = Number(await getSetting('live_class_join_window_minutes')) || 15;
+  const opensAt = new Date(new Date(liveClass.scheduled_start).getTime() - minutes * 60 * 1000);
+  const now = new Date();
+  const canJoin = liveClass.status === 'live' || (liveClass.status === 'scheduled' && now >= opensAt && now <= new Date(liveClass.scheduled_end));
+  return { can_join: canJoin, join_opens_at: opensAt };
+};
+
+/**
+ * Records that a student joined (attendance + the progress increment of the 90% rule).
+ * Used by the Join button and by the personal join links in reminder messages.
+ */
+export const recordLiveClassJoin = async (liveClass, userId, enrollment) => {
+  const [participant] = await LiveClassParticipant.findOrCreate({
+    where: { live_class_id: liveClass.id, user_id: userId },
+    defaults: { live_class_id: liveClass.id, user_id: userId }
+  });
+  await participant.update({ attendance_status: 'joined', joined_at: participant.joined_at || new Date() });
+  return recordProgressActivity({ enrollment, type: 'live_class_join', referenceId: liveClass.id });
+};
+
+export default { markAbsentees, assertClassSection, createClassLecture, syncClassLecture, removeClassLectureIfEmpty, joinWindow, recordLiveClassJoin };

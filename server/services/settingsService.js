@@ -90,7 +90,15 @@ export const SETTING_DEFINITIONS = {
   invoice_show_logo: { group: 'invoice', default: 'true', type: 'boolean' },
   invoice_logo_url: { group: 'invoice', default: 'https://antarikshtv.com/wp-content/uploads/2026/06/Logo.png' },
   // Header band colour behind the logo. The default suits the white ATV logo; use #FFFFFF with a dark logo.
-  invoice_header_color: { group: 'invoice', default: '#5b21b6' },
+  invoice_header_color: { group: 'invoice', default: '#023489' },
+
+  // Certificates (PDF). The logo sits on the navy panel, so use the WHITE logo (PNG or JPG, public URL).
+  certificate_logo_url: { group: 'certificate', default: 'https://antarikshtv.com/wp-content/uploads/2026/06/Logo.png' },
+  // Owner signature: a PNG with a transparent background (public URL). Empty = the owner signature
+  // bundled in server/assets/certificate/owner-signature.png.
+  certificate_signature_url: { group: 'certificate', env: 'CERTIFICATE_SIGNATURE_URL', default: '' },
+  certificate_signatory_name: { group: 'certificate', env: 'CERTIFICATE_SIGNATORY_NAME', default: '' },
+  certificate_signatory_title: { group: 'certificate', env: 'CERTIFICATE_SIGNATORY_TITLE', default: 'Founder, Antariksh TV' },
 
   // WhatsApp (Meta WhatsApp Cloud API)
   whatsapp_enabled: { group: 'whatsapp', default: 'true', type: 'boolean' },
@@ -98,6 +106,45 @@ export const SETTING_DEFINITIONS = {
   whatsapp_phone_number_id: { group: 'whatsapp', env: 'WHATSAPP_PHONE_NUMBER_ID', default: '' },
   whatsapp_access_token: { group: 'whatsapp', env: 'WHATSAPP_ACCESS_TOKEN', default: '', secret: true },
   whatsapp_default_country_code: { group: 'whatsapp', default: '91' },
+  // WhatsApp Business Account id (WhatsApp Manager > Account tools): lets Admin > Communications list your approved templates.
+  whatsapp_business_account_id: { group: 'whatsapp', env: 'WHATSAPP_BUSINESS_ACCOUNT_ID', default: '' },
+  // Delivery reports and STOP replies: Meta app > WhatsApp > Configuration > Webhook. Callback URL
+  // https://<api-host>/api/v1/webhooks/whatsapp, verify token = this value, subscribe to messages.
+  whatsapp_webhook_verify_token: { group: 'whatsapp', env: 'WHATSAPP_WEBHOOK_VERIFY_TOKEN', default: '', secret: true },
+  // Meta app > App settings > Basic > App secret: checks that delivery reports really come from Meta.
+  whatsapp_app_secret: { group: 'whatsapp', env: 'WHATSAPP_APP_SECRET', default: '', secret: true },
+
+  // Live class platforms. The default is preselected when a class / master class is scheduled.
+  meeting_default_provider: { group: 'meetings', default: 'zoom', options: ['zoom', 'webinar_gg', 'manual'] },
+  meeting_default_type: { group: 'meetings', default: 'meeting', options: ['meeting', 'webinar'] },
+  // webinar.gg (webinar.gg > Settings > Integrations > API token)
+  webinar_gg_enabled: { group: 'meetings', env: 'WEBINAR_GG_ENABLED', default: 'true', type: 'boolean' },
+  webinar_gg_api_token: { group: 'meetings', env: 'WEBINAR_GG_API_TOKEN', default: '', secret: true },
+  webinar_gg_api_url: { group: 'meetings', env: 'WEBINAR_GG_API_URL', default: 'https://webinar-api.webinar.gg/api/v1' },
+  // Secret part of the webhook address given to webinar.gg (Test connection shows the full address).
+  // Generated automatically on first use. Change it to invalidate the old address.
+  webinar_gg_webhook_key: { group: 'meetings', env: 'WEBINAR_GG_WEBHOOK_KEY', default: '', secret: true },
+  // Optional: signing secret shown by webinar.gg for webhooks (checked when webinar.gg signs its requests).
+  webinar_gg_webhook_secret: { group: 'meetings', env: 'WEBINAR_GG_WEBHOOK_SECRET', default: '', secret: true },
+
+  // Automatic messages (email + WhatsApp). Master class reminders are switched per class in Admin > Master classes.
+  messaging_email_enabled: { group: 'messaging', default: 'true', type: 'boolean' },
+  messaging_whatsapp_enabled: { group: 'messaging', default: 'true', type: 'boolean' },
+  // Course live classes: email + WhatsApp to enrolled students, a day before and shortly before the start.
+  live_class_remind_day_before: { group: 'messaging', default: 'true', type: 'boolean' },
+  live_class_remind_before_start: { group: 'messaging', default: 'true', type: 'boolean' },
+  live_class_remind_minutes: { group: 'messaging', default: '15', type: 'number' },
+  // Approved WhatsApp template names (WhatsApp Manager > Message templates). Empty = plain text, which Meta
+  // only delivers to people who wrote to you in the last 24 hours. Body variables, in this order:
+  // {{1}} first name, {{2}} class title, {{3}} date and time, {{4}} join link (starting soon / confirmation).
+  whatsapp_template_language: { group: 'messaging', default: 'en' },
+  whatsapp_template_mc_confirmed: { group: 'messaging', default: '' },
+  whatsapp_template_class_day_before: { group: 'messaging', default: '' },
+  whatsapp_template_class_starting: { group: 'messaging', default: '' },
+  whatsapp_template_class_rescheduled: { group: 'messaging', default: '' },
+  whatsapp_template_class_cancelled: { group: 'messaging', default: '' },
+  // Messages per minute the queue sends (email + WhatsApp together). Keep within your mail provider's limits.
+  messaging_rate_per_minute: { group: 'messaging', default: '60', type: 'number' },
 
   // Zoom (Server-to-Server OAuth app)
   zoom_enabled: { group: 'zoom', default: 'true', type: 'boolean' },
@@ -136,7 +183,7 @@ export const SETTING_DEFINITIONS = {
   cloudflare_r2_public_url: { group: 'storage', env: 'CLOUDFLARE_R2_PUBLIC_URL', default: '' }
 };
 
-export const SETTING_GROUPS = ['general', 'payment', 'woocommerce', 'invoice', 'email', 'whatsapp', 'zoom', 'storage'];
+export const SETTING_GROUPS = ['general', 'payment', 'woocommerce', 'invoice', 'certificate', 'email', 'whatsapp', 'messaging', 'zoom', 'meetings', 'storage'];
 
 const CACHE_TTL_MS = 60 * 1000;
 let cache = null;
@@ -210,6 +257,8 @@ export const getAdminSettings = async (group = null) => {
       is_secret: Boolean(def && def.secret),
       is_configured: value !== '' && value !== null && value !== undefined,
       is_public: row ? Boolean(row.is_public) : Boolean(def && def.public),
+      type: def?.type || 'string',
+      ...(def?.options && { options: def.options }),
       source: row && row.setting_value !== null && row.setting_value !== '' ? 'database' : def && def.env && process.env[def.env] ? 'env' : 'default'
     };
   }

@@ -5,7 +5,9 @@ import ApiError from '../../utils/ApiError.js';
 import { pick, toBool } from '../../utils/helpers.js';
 import { getPagination, dateRange } from '../../utils/pagination.js';
 import { isAdmin, assertCourseManager, getTutorCourseIds, isCourseTutor } from '../../services/accessService.js';
-import { createMeeting, updateMeeting, deleteMeeting, getMeetingStartUrl, isZoomConfigured } from '../../services/zoomService.js';
+import { isZoomConfigured } from '../../services/zoomService.js';
+import { platformStatus, resolveChoice, createRoom, updateRoom, deleteRoom, hostUrlFor, roomOfLiveClass, PROVIDER_LABELS } from '../../services/meetingService.js';
+import { queueLiveClassEvent } from '../../services/messagingService.js';
 import { notifyUsers, getCourseStudentIds } from '../../services/notificationService.js';
 import { getSetting } from '../../services/settingsService.js';
 import { markAbsentees, assertClassSection, createClassLecture, syncClassLecture, removeClassLectureIfEmpty } from '../../services/liveClassService.js';
@@ -98,14 +100,15 @@ export const listLiveClasses = async (req, res) => {
     limit,
     offset
   });
-  return successResponse(res, { data: { live_classes: rows, zoom_configured: await isZoomConfigured() }, meta: meta(count) });
+  return successResponse(res, { data: { live_classes: rows, zoom_configured: await isZoomConfigured(), platforms: await platformStatus() }, meta: meta(count) });
 };
 
 /**
  * POST /live-classes
  * { course_id, title, description, scheduled_start, scheduled_end, timezone,
- *   create_zoom_meeting (default: true when Zoom is configured),
- *   zoom_meeting_id, zoom_join_url, zoom_start_url, password (manual entry),
+ *   meeting_provider: zoom | webinar_gg | manual (default: Settings > Meetings), meeting_type: meeting | webinar,
+ *   zoom_join_url (the link for "manual"), password,
+ *   create_zoom_meeting: false (older clients: same as meeting_provider manual),
  *   tutor_ids: [..] (one or more course tutors; required for admins), tutor_id (host, optional) }
  */
 export const createLiveClass = async (req, res) => {
@@ -120,21 +123,30 @@ export const createLiveClass = async (req, res) => {
 
   const timezone = req.body.timezone || (await getSetting('timezone'));
   const manual = pick(req.body, ['zoom_meeting_id', 'zoom_join_url', 'zoom_start_url', 'password']);
-  const wantsZoom = req.body.create_zoom_meeting !== undefined ? toBool(req.body.create_zoom_meeting) : !manual.zoom_join_url && (await isZoomConfigured());
-
-  let zoomFields = manual;
-  if (wantsZoom) {
-    zoomFields = await createMeeting({
-      title: req.body.title,
-      description: req.body.description,
-      scheduled_start: start,
-      scheduled_end: end,
-      timezone,
-      password: req.body.password
-    });
-  } else if (!manual.zoom_join_url) {
-    throw ApiError.badRequest('Provide zoom_join_url, or configure Zoom in Admin > Settings to create meetings automatically.');
-  }
+  const legacyManual = req.body.create_zoom_meeting !== undefined && !toBool(req.body.create_zoom_meeting);
+  const choice = await resolveChoice({
+    provider: req.body.meeting_provider || (legacyManual ? 'manual' : null),
+    type: req.body.meeting_type,
+    joinUrl: manual.zoom_join_url
+  });
+  const room = await createRoom(choice, {
+    title: req.body.title,
+    description: req.body.description,
+    start,
+    end,
+    timezone,
+    password: req.body.password,
+    joinUrl: manual.zoom_join_url
+  });
+  const zoomFields = {
+    meeting_provider: choice.provider,
+    meeting_type: choice.type,
+    zoom_meeting_id: room.id || manual.zoom_meeting_id || null,
+    zoom_join_url: room.joinUrl,
+    zoom_start_url: choice.provider === 'manual' ? manual.zoom_start_url || room.hostUrl : room.hostUrl,
+    password: room.password,
+    recording_status: room.recordingStatus
+  };
 
   const liveClass = await sequelize.transaction(async (transaction) => {
     const created = await LiveClass.create(
@@ -179,7 +191,7 @@ export const createLiveClass = async (req, res) => {
 
   return successResponse(res, {
     statusCode: 201,
-    message: wantsZoom ? 'Live class scheduled and Zoom meeting created.' : 'Live class scheduled.',
+    message: choice.provider === 'manual' ? 'Live class scheduled.' : `Live class scheduled and ${PROVIDER_LABELS[choice.provider]} ${choice.type} created.`,
     data: { live_class: await LiveClass.findByPk(liveClass.id, { include: INCLUDES }) }
   });
 };
@@ -207,15 +219,29 @@ export const updateLiveClass = async (req, res) => {
     (data.scheduled_start && new Date(data.scheduled_start).getTime() !== new Date(liveClass.scheduled_start).getTime()) ||
     (data.scheduled_end && new Date(data.scheduled_end).getTime() !== new Date(liveClass.scheduled_end).getTime());
 
-  if (liveClass.zoom_meeting_id && !data.zoom_meeting_id && (await isZoomConfigured()) && (rescheduled || data.title || data.description !== undefined)) {
-    await updateMeeting(liveClass.zoom_meeting_id, {
-      title: data.title,
-      description: data.description,
-      scheduled_start: start,
-      scheduled_end: end,
-      timezone: data.timezone || liveClass.timezone,
-      ensureRecording: liveClass.recording_status === 'pending'
-    });
+  let platformWarning = null;
+  const room = roomOfLiveClass(liveClass);
+  if (room.provider === 'manual') {
+    if (data.zoom_join_url) data.zoom_start_url = data.zoom_start_url || data.zoom_join_url;
+  } else {
+    // The room's links are managed by the platform.
+    delete data.zoom_meeting_id;
+    delete data.zoom_join_url;
+    delete data.zoom_start_url;
+    if (room.id && (rescheduled || data.title || data.description !== undefined)) {
+      const pushed = await updateRoom(room, {
+        title: data.title,
+        description: data.description,
+        start,
+        end,
+        timezone: data.timezone || liveClass.timezone,
+        ensureRecording: liveClass.recording_status === 'pending'
+      });
+      if (!pushed.ok) {
+        if (room.provider === 'zoom') throw new ApiError(502, pushed.error);
+        platformWarning = `${PROVIDER_LABELS[room.provider]} could not be updated automatically (${pushed.error}). Change the time in your ${PROVIDER_LABELS[room.provider]} dashboard too.`;
+      }
+    }
   }
 
   await sequelize.transaction(async (transaction) => {
@@ -231,8 +257,9 @@ export const updateLiveClass = async (req, res) => {
       `"${liveClass.title}" has been rescheduled to ${formatWhen(start, liveClass.timezone)}.`,
       'live_class_rescheduled'
     );
+    if (start > new Date()) await queueLiveClassEvent(liveClass, 'lc_rescheduled').catch((e) => console.error('[Live class] reschedule message:', e.message));
   }
-  return successResponse(res, { message: 'Live class updated.', data: { live_class: liveClass } });
+  return successResponse(res, { message: platformWarning ? `Live class updated. ${platformWarning}` : 'Live class updated.', data: { live_class: liveClass, platform_warning: platformWarning } });
 };
 
 /** PATCH /live-classes/:classId/status { status: scheduled|live|completed|cancelled } */
@@ -247,8 +274,10 @@ export const updateLiveClassStatus = async (req, res) => {
   else if (wasCancelled && liveClass.section_id && !liveClass.lecture_id) await createClassLecture(liveClass);
 
   if (status === 'cancelled') {
-    if (liveClass.zoom_meeting_id && (await isZoomConfigured())) await deleteMeeting(liveClass.zoom_meeting_id);
+    const removed = await deleteRoom(roomOfLiveClass(liveClass));
+    if (!removed.ok) console.warn(`[Live class] ${liveClass.id}: room not deleted (${removed.error})`);
     await notifyStudents(liveClass, 'Live class cancelled', `"${liveClass.title}" scheduled on ${formatWhen(liveClass.scheduled_start, liveClass.timezone)} has been cancelled.${req.body.reason ? ` ${req.body.reason}` : ''}`, 'live_class_cancelled');
+    if (new Date(liveClass.scheduled_start) > new Date()) await queueLiveClassEvent(liveClass, 'lc_cancelled').catch((e) => console.error('[Live class] cancel message:', e.message));
   } else if (status === 'live') {
     await notifyStudents(liveClass, 'Live class has started', `"${liveClass.title}" is live now. Join from your Live Classes page.`, 'live_class_started');
   } else if (status === 'completed') {
@@ -260,36 +289,60 @@ export const updateLiveClassStatus = async (req, res) => {
 /** DELETE /live-classes/:classId */
 export const deleteLiveClass = async (req, res) => {
   const liveClass = await findClassForManager(req.user, req.params.classId);
-  if (liveClass.zoom_meeting_id && (await isZoomConfigured())) await deleteMeeting(liveClass.zoom_meeting_id);
+  const removed = await deleteRoom(roomOfLiveClass(liveClass));
+  if (!removed.ok) console.warn(`[Live class] ${liveClass.id}: room not deleted (${removed.error})`);
   if (liveClass.status === 'scheduled' && new Date(liveClass.scheduled_start) > new Date()) {
     await notifyStudents(liveClass, 'Live class cancelled', `"${liveClass.title}" has been cancelled.`, 'live_class_cancelled');
+    await queueLiveClassEvent(liveClass, 'lc_cancelled').catch((e) => console.error('[Live class] cancel message:', e.message));
   }
   await removeClassLectureIfEmpty(liveClass);
   await liveClass.destroy();
   return successResponse(res, { message: 'Live class deleted.' });
 };
 
-/** GET /live-classes/:classId/start - host link (fresh from Zoom when possible); marks class live. */
+/** GET /live-classes/:classId/start - host link (fresh from Zoom; webinar.gg: its page, opened signed in); marks class live. */
 export const startLiveClass = async (req, res) => {
   const liveClass = await findClassForManager(req.user, req.params.classId);
   if (['completed', 'cancelled'].includes(liveClass.status)) throw ApiError.badRequest(`This class is ${liveClass.status}.`);
 
-  let startUrl = liveClass.zoom_start_url;
-  if (liveClass.zoom_meeting_id && (await isZoomConfigured())) {
-    try {
-      startUrl = await getMeetingStartUrl(liveClass.zoom_meeting_id);
-      await liveClass.update({ zoom_start_url: startUrl });
-    } catch (error) {
-      console.warn('[Zoom]: could not refresh start url:', error.message);
-    }
-  }
+  const host = await hostUrlFor(roomOfLiveClass(liveClass));
+  const startUrl = host.url;
+  if (host.refreshed && startUrl !== liveClass.zoom_start_url) await liveClass.update({ zoom_start_url: startUrl });
   if (liveClass.status === 'scheduled' && toBool(req.query.mark_live ?? 'true')) {
     await liveClass.update({ status: 'live' });
     await notifyStudents(liveClass, 'Live class has started', `"${liveClass.title}" is live now. Join from your Live Classes page.`, 'live_class_started');
   }
   return successResponse(res, {
-    data: { start_url: startUrl || liveClass.zoom_join_url, join_url: liveClass.zoom_join_url, meeting_id: liveClass.zoom_meeting_id, password: liveClass.password }
+    data: {
+      start_url: startUrl || liveClass.zoom_join_url,
+      join_url: liveClass.meeting_provider === 'webinar_gg' ? null : liveClass.zoom_join_url,
+      meeting_id: liveClass.zoom_meeting_id,
+      password: liveClass.password,
+      provider: liveClass.meeting_provider
+    }
   });
+};
+
+/**
+ * PUT /live-classes/:classId/recording-url { url }
+ * MP4 link of the recording (webinar.gg / own link classes, or a Zoom class whose recording failed): it is copied
+ * to Vimeo into the course within a few minutes, like an automatic Zoom recording.
+ */
+export const setRecordingUrl = async (req, res) => {
+  const liveClass = await findClassForManager(req.user, req.params.classId);
+  const url = String(req.body.url || '').trim();
+  if (!/^https:\/\/\S+$/i.test(url)) throw ApiError.badRequest('Paste the https:// link of the MP4 file.');
+  if (liveClass.recording_status === 'uploading') throw ApiError.conflict('A recording of this class is being uploaded right now.');
+  if (liveClass.recording_status === 'uploaded' && !toBool(req.body.replace)) throw ApiError.conflict('This class already has its recording. Send replace=true to add this one as well.');
+  if (liveClass.status === 'cancelled') throw ApiError.badRequest('This class was cancelled.');
+  await liveClass.update({
+    external_recording_url: url.slice(0, 1000),
+    recording_status: 'pending',
+    recording_attempts: 0,
+    recording_error: null,
+    recording_checked_at: null
+  });
+  return successResponse(res, { message: 'Recording link saved. It will be copied to Vimeo within a few minutes after the class has ended.', data: { live_class: liveClass } });
 };
 
 /** GET /live-classes/:classId/attendance */
@@ -323,5 +376,6 @@ export default {
   updateLiveClassStatus,
   deleteLiveClass,
   startLiveClass,
+  setRecordingUrl,
   getAttendance
 };

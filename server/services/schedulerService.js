@@ -10,6 +10,7 @@ import { isVimeoConfigured } from './vimeoService.js';
 import { isR2Configured } from './r2Service.js';
 import { reconcileRecentOrders } from './woocommerceSyncService.js';
 import { syncCoursesFromStore } from './woocommerceProductService.js';
+import { planReminders, processQueue } from './messagingService.js';
 
 const REMINDER_MINUTES = 30;
 const AUTO_COMPLETE_AFTER_MINUTES = 30;
@@ -97,9 +98,12 @@ export const startScheduler = () => {
   cron.schedule('15 * * * *', safely('expire-enrollments', expireEnrollments));
   cron.schedule('20 * * * *', safely('expire-coupons', expireCoupons));
   cron.schedule('30 3 * * *', safely('cancel-stale-orders', cancelStaleOrders));
+  // Email + WhatsApp: queue the reminders that are due (master classes, live classes) and send the queue.
+  cron.schedule('* * * * *', safely('message-reminders', planReminders));
+  cron.schedule('*/30 * * * * *', safely('message-queue', processQueue));
   // Picks up Vimeo transcoding results (Vimeo videos start as "processing").
   cron.schedule('*/5 * * * *', safely('sync-vimeo-videos', syncProcessingVideos));
-  // Live class recordings: Zoom cloud -> Vimeo, once a class has ended and Zoom has processed the recording.
+  // Live class recordings -> Vimeo: Zoom cloud recordings, and MP4 links from webinar.gg / pasted by an admin.
   cron.schedule('*/5 * * * *', safely('live-class-recordings', processPendingRecordings));
   // Re-syncs WooCommerce orders modified since the last run (missed / failed webhooks).
   // Default every 10 minutes; a development copy that WooCommerce cannot push to can set WOOCOMMERCE_RECONCILE_CRON="* * * * *" (every minute).

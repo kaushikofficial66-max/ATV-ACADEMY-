@@ -148,6 +148,12 @@ export const EP = {
     storePlans: '/admin/store-plans',
     storePlan: (id) => `/admin/store-plans/${id}`,
     storePlanProduct: (id) => `/admin/store-plans/${id}/store-product`,
+    masterClasses: '/admin/master-classes',
+    masterClass: (id) => `/admin/master-classes/${id}`,
+    masterClassProduct: (id) => `/admin/master-classes/${id}/store-product`,
+    masterClassRegistrations: (id) => `/admin/master-classes/${id}/registrations`,
+    masterClassHostLink: (id) => `/admin/master-classes/${id}/host-link`,
+    masterClassMessages: (id) => `/admin/master-classes/${id}/messages`,
     coupon: (id) => `/admin/coupons/${id}`,
     couponStatus: (id) => `/admin/coupons/${id}/status`,
     payouts: '/admin/payouts',
@@ -160,6 +166,14 @@ export const EP = {
     reviews: '/admin/reviews',
     reviewModerate: (id) => `/admin/reviews/${id}/moderate`,
     communications: '/admin/communications',
+    messages: '/admin/messages',
+    message: (id) => `/admin/messages/${id}`,
+    messageCancel: (id) => `/admin/messages/${id}/cancel`,
+    messageRetry: (id) => `/admin/messages/${id}/retry`,
+    messageOptions: '/admin/messages/options',
+    messageAudience: '/admin/messages/audience',
+    messageTemplates: '/admin/messages/templates',
+    messageTest: '/admin/messages/test',
     notifications: '/admin/notifications',
     report: (type) => `/admin/reports/${type}`,
     reportExport: (type) => `/admin/reports/${type}/export`,
@@ -208,6 +222,7 @@ export const manage = (role) => {
     liveClass: (id) => `${p}/live-classes/${id}`,
     liveClassStatus: (id) => `${p}/live-classes/${id}/status`,
     liveClassStart: (id) => `${p}/live-classes/${id}/start`,
-    liveClassAttendance: (id) => `${p}/live-classes/${id}/attendance`
+    liveClassAttendance: (id) => `${p}/live-classes/${id}/attendance`,
+    liveClassRecordingUrl: (id) => `${p}/live-classes/${id}/recording-url`
   };
 };

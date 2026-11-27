@@ -22,7 +22,7 @@ export default function LockedCourseTile({ course, className }) {
   const price = best && Number(best.price) > 0 ? formatPrice(best.price) : null;
   return (
     <article className={cn('group flex overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm transition sm:flex-col sm:hover:shadow-md', className)} aria-label={`${course.title} (locked)`}>
-      <Link href={href} className="relative block w-28 shrink-0 self-stretch overflow-hidden bg-gradient-to-br from-slate-500 to-slate-400 sm:aspect-video sm:w-auto sm:self-auto" tabIndex={-1} aria-hidden>
+      <Link href={href} className="relative block w-28 shrink-0 self-stretch overflow-hidden bg-linear-to-br from-slate-500 to-slate-400 sm:aspect-video sm:w-auto sm:self-auto" tabIndex={-1} aria-hidden>
         {course.thumbnail_url && (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={assetUrl(course.thumbnail_url)} alt="" className="absolute inset-0 size-full object-cover opacity-60 grayscale" />
@@ -50,9 +50,17 @@ export default function LockedCourseTile({ course, className }) {
         <div className="mt-auto pt-3 sm:pt-4">
           <Link
             href={href}
-            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-brand-300 bg-white text-sm font-medium text-brand-800 transition hover:bg-brand-50 sm:h-10"
+            title={price ? `Upgrade to ${best.name}` : undefined}
+            aria-label={price ? `Upgrade to ${best.name} for ${price}` : `View details of ${course.title}`}
+            className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-brand-300 bg-white px-3 text-sm font-semibold text-brand-800 transition hover:border-brand-400 hover:bg-brand-50"
           >
-            <Lock className="size-4" aria-hidden /> {price ? `Upgrade to ${best.name} · ${price}` : 'View details'}
+            {price ? (
+              <>
+                <Lock className="size-4 shrink-0" aria-hidden /> Upgrade · {price}
+              </>
+            ) : (
+              'View details'
+            )}
           </Link>
         </div>
       </div>

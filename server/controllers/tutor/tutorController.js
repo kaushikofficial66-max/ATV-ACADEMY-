@@ -25,7 +25,8 @@ import { getTutorCourseIds, assertCourseManager } from '../../services/accessSer
 import { getTutorEarnings } from '../../services/earningsService.js';
 import { getCountableLectureIds, listPendingProjectApprovals } from '../../services/progressService.js';
 
-const STUDENT_ATTRS = ['id', 'first_name', 'last_name', 'email', 'phone', 'profile_image'];
+/** Tutors see name and email only; phone numbers stay with the admin (no contact outside the platform). */
+const STUDENT_ATTRS = ['id', 'first_name', 'last_name', 'email', 'profile_image'];
 
 /** GET /tutor/dashboard */
 export const getDashboard = async (req, res) => {

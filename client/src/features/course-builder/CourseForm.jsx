@@ -31,6 +31,8 @@ export default function CourseForm({ role, course }) {
   const store = useStoreCommerce();
   // Linked courses take their price from the WooCommerce product (synced back automatically).
   const priceFromStore = store.enabled && Boolean(course?.woocommerce_product_id);
+  // Only admins set prices; tutors see the price read-only.
+  const priceLocked = priceFromStore || !isAdmin;
 
   const { register, handleSubmit, setError, formState } = useForm({
     defaultValues: {
@@ -54,7 +56,7 @@ export default function CourseForm({ role, course }) {
     Object.entries(values).forEach(([k, v]) => {
       if (k === 'tutor_id' && (!isAdmin || course || !v)) return;
       if (k === 'woocommerce_product_id' && !isAdmin) return;
-      if (priceFromStore && (k === 'price' || k === 'discount_price')) return;
+      if ((priceFromStore || !isAdmin) && (k === 'price' || k === 'discount_price')) return;
       fd.append(k, v ?? '');
     });
     if (thumb) fd.append('thumbnail', thumb);
@@ -104,7 +106,9 @@ export default function CourseForm({ role, course }) {
           label="Price (INR)"
           htmlFor="price"
           hint={
-            priceFromStore
+            !isAdmin
+              ? 'Set by the admin'
+              : priceFromStore
               ? 'Managed in WooCommerce - change it on the store product'
               : store.enabled && !course
                 ? '0 for a free course. A paid course gets a draft product on the store.'
@@ -112,10 +116,10 @@ export default function CourseForm({ role, course }) {
           }
           error={err('price')}
         >
-          <Input id="price" type="number" min="0" step="0.01" readOnly={priceFromStore} className={priceFromStore ? 'bg-slate-50' : undefined} {...register('price')} />
+          <Input id="price" type="number" min="0" step="0.01" readOnly={priceLocked} className={priceLocked ? 'bg-slate-50' : undefined} {...register('price')} />
         </Field>
-        <Field label="Discount price (INR)" htmlFor="discount_price" hint={priceFromStore ? 'Store sale price' : undefined} error={err('discount_price')}>
-          <Input id="discount_price" type="number" min="0" step="0.01" readOnly={priceFromStore} className={priceFromStore ? 'bg-slate-50' : undefined} {...register('discount_price')} />
+        <Field label="Discount price (INR)" htmlFor="discount_price" hint={!isAdmin ? 'Set by the admin' : priceFromStore ? 'Store sale price' : undefined} error={err('discount_price')}>
+          <Input id="discount_price" type="number" min="0" step="0.01" readOnly={priceLocked} className={priceLocked ? 'bg-slate-50' : undefined} {...register('discount_price')} />
         </Field>
         <Field label="Language" htmlFor="language">
           <Input id="language" {...register('language')} />

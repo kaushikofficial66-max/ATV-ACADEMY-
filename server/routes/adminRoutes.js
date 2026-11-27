@@ -8,6 +8,8 @@ import * as courses from '../controllers/admin/adminCourseController.js';
 import * as commerce from '../controllers/admin/adminCommerceController.js';
 import * as content from '../controllers/admin/adminContentController.js';
 import * as storePlans from '../controllers/admin/adminStorePlanController.js';
+import * as masterClasses from '../controllers/admin/adminMasterClassController.js';
+import * as messages from '../controllers/admin/adminMessageController.js';
 import { revokeCertificate, generateCertificate } from '../controllers/shared/certificateManageController.js';
 import { buildManagementRouter } from './managementRoutes.js';
 
@@ -32,7 +34,7 @@ router.patch('/students/:studentId/status', id, validate(v.userStatus), (req, re
   req.params.userId = req.params.studentId;
   return users.updateUserStatus(req, res);
 });
-router.post('/students/:studentId/enrollments', id, validate(v.courseIdBody), users.enrollStudent);
+router.post('/students/:studentId/enrollments', id, validate(v.enrollBody), users.enrollStudent);
 
 // Tutor management
 router.get('/tutors', users.listTutors);
@@ -83,6 +85,18 @@ router.put('/store-plans/:planId', id, storePlans.updateStorePlan);
 router.delete('/store-plans/:planId', id, storePlans.deleteStorePlan);
 router.post('/store-plans/:planId/store-product', id, storePlans.createPlanStoreProduct);
 
+// Master classes (paid live events sold on antarikshtv.com; one WooCommerce product each)
+router.get('/master-classes', masterClasses.list);
+router.post('/master-classes', uploadImage.single('image'), masterClasses.create);
+router.get('/master-classes/:masterClassId', id, masterClasses.get);
+router.put('/master-classes/:masterClassId', id, uploadImage.single('image'), masterClasses.update);
+router.delete('/master-classes/:masterClassId', id, masterClasses.remove);
+router.post('/master-classes/:masterClassId/store-product', id, masterClasses.syncStore);
+router.get('/master-classes/:masterClassId/registrations', id, masterClasses.registrations);
+router.get('/master-classes/:masterClassId/host-link', id, masterClasses.hostLink);
+router.get('/master-classes/:masterClassId/messages', id, masterClasses.messages);
+router.post('/master-classes/:masterClassId/messages', id, masterClasses.sendMessage);
+
 // Coupons
 router.get('/coupons', commerce.listCoupons);
 router.post('/coupons', validate(v.couponCreate), commerce.createCoupon);
@@ -120,6 +134,17 @@ router.get('/communications', content.listCommunications);
 router.get('/communications/:communicationId', id, content.getCommunication);
 router.post('/communications/:communicationId/resend', id, content.resendCommunication);
 
+// Email + WhatsApp messages to students (by course / store plan / master class), automatic reminders history
+router.get('/messages/options', messages.options);
+router.get('/messages/audience', messages.audience);
+router.get('/messages/templates', messages.templates);
+router.post('/messages/test', messages.test);
+router.get('/messages', messages.list);
+router.post('/messages', messages.create);
+router.get('/messages/:campaignId', id, messages.get);
+router.post('/messages/:campaignId/cancel', id, messages.cancel);
+router.post('/messages/:campaignId/retry', id, messages.retry);
+
 // Notifications
 router.post('/notifications', validate(v.adminNotification), content.sendNotification);
 router.get('/notifications', content.listNotifications);
@@ -149,6 +174,7 @@ router.post('/settings/whatsapp/test', content.testWhatsAppSettings);
 router.post('/settings/zoom/test', content.testZoomSettings);
 router.post('/settings/storage/test', content.testStorageSettings);
 router.post('/settings/woocommerce/test', content.testWooCommerceSettings);
+router.post('/settings/meetings/test', content.testMeetingsSettings);
 
 // Course builder, recorded videos, quizzes, projects, certificates, live classes (any course)
 router.use(buildManagementRouter());

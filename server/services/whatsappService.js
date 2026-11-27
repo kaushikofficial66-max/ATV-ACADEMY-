@@ -1,6 +1,9 @@
 import axios from 'axios';
 import { getGroupSettings } from './settingsService.js';
 
+/** Graph API host (WHATSAPP_API_BASE overrides it for tests). */
+const GRAPH = () => (process.env.WHATSAPP_API_BASE || 'https://graph.facebook.com').replace(/\/+$/, '');
+
 /** Normalises a phone number to E.164 digits without '+', e.g. 919876543210 */
 export const normalizePhone = (phone, defaultCountryCode = '91') => {
   if (!phone) return null;
@@ -51,7 +54,7 @@ export const sendWhatsAppMessage = async ({ to, message, template = null }) => {
         };
 
     const { data } = await axios.post(
-      `https://graph.facebook.com/${cfg.whatsapp_api_version}/${cfg.whatsapp_phone_number_id}/messages`,
+      `${GRAPH()}/${cfg.whatsapp_api_version}/${cfg.whatsapp_phone_number_id}/messages`,
       payload,
       {
         headers: { Authorization: `Bearer ${cfg.whatsapp_access_token}`, 'Content-Type': 'application/json' },
@@ -66,4 +69,47 @@ export const sendWhatsAppMessage = async ({ to, message, template = null }) => {
   }
 };
 
-export default { sendWhatsAppMessage, normalizePhone, isWhatsAppConfigured };
+/** Template message object for sendWhatsAppMessage: body variables {{1}}, {{2}} ... in order. */
+export const templateMessage = (name, language, params = []) => ({
+  name,
+  language: language || 'en',
+  ...(params.length && {
+    components: [{ type: 'body', parameters: params.map((p) => ({ type: 'text', text: String(p ?? '').replace(/\s*\n\s*/g, ' ').slice(0, 1000) || '-' })) }]
+  })
+});
+
+/** Number of {{n}} variables in a template body text. */
+export const countTemplateParams = (text = '') => {
+  const nums = [...String(text).matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1]));
+  return nums.length ? Math.max(...nums) : 0;
+};
+
+/**
+ * Approved templates of the WhatsApp Business Account (setting whatsapp_business_account_id):
+ * [{ name, language, category, body, params }]. Needs a token with whatsapp_business_management.
+ */
+export const listTemplates = async () => {
+  const cfg = await getGroupSettings('whatsapp');
+  if (!cfg.whatsapp_access_token) throw new Error('WhatsApp is not configured.');
+  if (!cfg.whatsapp_business_account_id) throw new Error('Add the WhatsApp Business Account id in Admin > Settings > WhatsApp to list templates.');
+  const out = [];
+  let url = `${GRAPH()}/${cfg.whatsapp_api_version}/${encodeURIComponent(cfg.whatsapp_business_account_id)}/message_templates`;
+  let params = { fields: 'name,language,status,category,components', limit: 100 };
+  for (let page = 0; page < 5 && url; page += 1) {
+    try {
+      const { data } = await axios.get(url, { params, headers: { Authorization: `Bearer ${cfg.whatsapp_access_token}` }, timeout: 15000 });
+      for (const t of data.data || []) {
+        if (t.status !== 'APPROVED') continue;
+        const body = (t.components || []).find((c) => c.type === 'BODY')?.text || '';
+        out.push({ name: t.name, language: t.language, category: t.category, body, params: countTemplateParams(body) });
+      }
+      url = data.paging?.next || null;
+      params = undefined;
+    } catch (error) {
+      throw new Error(error.response?.data?.error?.message || error.message);
+    }
+  }
+  return out;
+};
+
+export default { sendWhatsAppMessage, normalizePhone, isWhatsAppConfigured, templateMessage, countTemplateParams, listTemplates };

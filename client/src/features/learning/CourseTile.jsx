@@ -22,7 +22,7 @@ export default function CourseTile({ id, title, thumbnail, tutors, pct = 0, stat
     >
       <Link
         href={href}
-        className="relative block w-28 shrink-0 self-stretch overflow-hidden bg-gradient-to-br from-brand-700 to-brand-500 sm:aspect-video sm:w-auto sm:self-auto"
+        className="relative block w-28 shrink-0 self-stretch overflow-hidden bg-hero sm:aspect-video sm:w-auto sm:self-auto"
         tabIndex={-1}
         aria-hidden
       >

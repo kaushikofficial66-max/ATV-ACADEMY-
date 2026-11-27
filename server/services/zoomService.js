@@ -49,25 +49,35 @@ const zoomRequest = async (method, path, body, { notFoundIsNull = false } = {}) 
 
 const durationMinutes = (start, end) => Math.max(1, Math.round((new Date(end) - new Date(start)) / 60000));
 
-/** Creates a scheduled meeting and returns the fields stored on live_classes. */
-export const createMeeting = async ({ title, description, scheduled_start, scheduled_end, timezone, password }) => {
+/** Zoom path of a meeting or a webinar (webinars need the Zoom Webinar add-on licence). */
+const roomPath = (id, kind) => `/${kind === 'webinar' ? 'webinars' : 'meetings'}/${encodeURIComponent(id)}`;
+
+/**
+ * Creates a scheduled meeting (or a webinar: kind = 'webinar') and returns the fields stored on live_classes.
+ * Cloud recordings of both are read with the same /meetings/{id}/recordings call.
+ */
+export const createMeeting = async ({ title, description, scheduled_start, scheduled_end, timezone, password, kind = 'meeting' }) => {
   const cfg = await getGroupSettings('zoom');
-  const { data } = await zoomRequest('post', `/users/${encodeURIComponent(cfg.zoom_host_user || 'me')}/meetings`, {
+  const webinar = kind === 'webinar';
+  const record = cfg.zoom_auto_record !== false ? { auto_recording: 'cloud' } : {};
+  const { data } = await zoomRequest('post', `/users/${encodeURIComponent(cfg.zoom_host_user || 'me')}/${webinar ? 'webinars' : 'meetings'}`, {
     topic: title.slice(0, 200),
     agenda: description ? description.slice(0, 2000) : undefined,
-    type: 2,
+    type: webinar ? 5 : 2,
     start_time: new Date(scheduled_start).toISOString(),
     duration: durationMinutes(scheduled_start, scheduled_end),
     timezone,
     ...(password && { password: String(password).slice(0, 10) }),
-    settings: {
-      join_before_host: false,
-      waiting_room: true,
-      mute_upon_entry: true,
-      approval_type: 2,
-      // Records the whole session to the Zoom cloud from the moment the host starts the meeting.
-      ...(cfg.zoom_auto_record !== false && { auto_recording: 'cloud' })
-    }
+    settings: webinar
+      ? { approval_type: 2, host_video: true, panelists_video: true, ...record }
+      : {
+          join_before_host: false,
+          waiting_room: true,
+          mute_upon_entry: true,
+          approval_type: 2,
+          // Records the whole session to the Zoom cloud from the moment the host starts the meeting.
+          ...record
+        }
   });
   return {
     zoom_meeting_id: String(data.id),
@@ -78,8 +88,8 @@ export const createMeeting = async ({ title, description, scheduled_start, sched
   };
 };
 
-export const updateMeeting = async (meetingId, { title, description, scheduled_start, scheduled_end, timezone, ensureRecording = false }) => {
-  await zoomRequest('patch', `/meetings/${encodeURIComponent(meetingId)}`, {
+export const updateMeeting = async (meetingId, { title, description, scheduled_start, scheduled_end, timezone, ensureRecording = false, kind = 'meeting' }) => {
+  await zoomRequest('patch', roomPath(meetingId, kind), {
     ...(title && { topic: title.slice(0, 200) }),
     ...(description !== undefined && { agenda: (description || '').slice(0, 2000) }),
     ...(scheduled_start && { start_time: new Date(scheduled_start).toISOString() }),
@@ -89,17 +99,17 @@ export const updateMeeting = async (meetingId, { title, description, scheduled_s
   });
 };
 
-export const deleteMeeting = async (meetingId) => {
+export const deleteMeeting = async (meetingId, kind = 'meeting') => {
   try {
-    await zoomRequest('delete', `/meetings/${encodeURIComponent(meetingId)}`);
+    await zoomRequest('delete', roomPath(meetingId, kind));
   } catch (error) {
     console.warn(`[Zoom]: Could not delete meeting ${meetingId}: ${error.message}`);
   }
 };
 
 /** Fresh start_url for hosts (Zoom start URLs expire after ~2 hours). */
-export const getMeetingStartUrl = async (meetingId) => {
-  const { data } = await zoomRequest('get', `/meetings/${encodeURIComponent(meetingId)}`);
+export const getMeetingStartUrl = async (meetingId, kind = 'meeting') => {
+  const { data } = await zoomRequest('get', roomPath(meetingId, kind));
   return data.start_url;
 };
 
