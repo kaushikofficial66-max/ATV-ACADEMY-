@@ -67,6 +67,9 @@ router.post('/enrollments/:enrollmentId/recalculate', id, courses.recalculateEnr
 // Orders & payments
 router.get('/orders', commerce.listOrders);
 router.get('/orders/:orderId', id, commerce.getOrder);
+router.get('/orders/:orderId/invoice', id, commerce.downloadOrderInvoice);
+router.get('/invoices/summary', commerce.invoiceSummary);
+router.get('/invoices/export', commerce.exportInvoices);
 router.patch('/orders/:orderId/status', id, validate(v.orderStatus), commerce.updateOrderStatus);
 router.post('/orders/:orderId/refund', id, commerce.refundOrder);
 router.get('/payments', commerce.listPayments);
@@ -99,11 +102,13 @@ router.post('/master-classes/:masterClassId/messages', id, masterClasses.sendMes
 
 // Coupons
 router.get('/coupons', commerce.listCoupons);
+router.get('/coupons/targets', commerce.listCouponTargets);
 router.post('/coupons', validate(v.couponCreate), commerce.createCoupon);
 router.get('/coupons/:couponId', id, commerce.getCoupon);
 router.put('/coupons/:couponId', id, validate(v.couponUpdate), commerce.updateCoupon);
 router.patch('/coupons/:couponId/status', id, validate(v.couponStatus), commerce.updateCouponStatus);
 router.delete('/coupons/:couponId', id, commerce.deleteCoupon);
+router.post('/coupons/:couponId/sync', id, commerce.syncCoupon);
 
 // Tutor payouts
 router.get('/payouts', commerce.listPayouts);

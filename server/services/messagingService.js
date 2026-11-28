@@ -34,6 +34,7 @@ import { masterClassJoinLink, liveClassJoinLink, unsubscribeLink } from './joinL
  *    mc_day_before        24 hours before a master class          (per class: remind_day_before)
  *    mc_starting          N minutes before, with the join link    (per class: remind_before_start / remind_minutes)
  *    mc_rescheduled / mc_cancelled
+ *    lc_scheduled         when a course live class is scheduled, to students who bought / are enrolled in the course
  *    lc_day_before / lc_starting / lc_rescheduled / lc_cancelled   course live classes, to enrolled students
  *      (Admin > Settings > Messaging)
  *  Every automatic message has a dedupe_key (event + person + channel + class start time), so it goes out once,
@@ -83,6 +84,7 @@ export const fillPlaceholders = (text, ctx = {}) =>
 
 const TEMPLATE_SETTING = {
   mc_confirmed: 'whatsapp_template_mc_confirmed',
+  lc_scheduled: 'whatsapp_template_class_scheduled',
   mc_day_before: 'whatsapp_template_class_day_before',
   lc_day_before: 'whatsapp_template_class_day_before',
   mc_starting: 'whatsapp_template_class_starting',
@@ -111,6 +113,22 @@ export const automaticText = (event, c) => {
         buttonUrl: link,
         buttonLabel: 'Your join link',
         params: [c.first_name, c.title, c.when, link || 'will be sent before the class']
+      };
+    case 'lc_scheduled':
+      return {
+        subject: `New live class: ${c.title}`,
+        text: [
+          `${hi}\n\nA new live class has been scheduled for your course${c.course ? ` "${c.course}"` : ''}.\n`,
+          `Class: ${c.title}`,
+          `When: ${c.when}`,
+          c.duration && `Duration: ${c.duration}`,
+          c.tutor && `Tutor: ${c.tutor}`,
+          c.description && `\n${c.description}`,
+          `\nWe will remind you before it starts and send your join link${c.minutes ? ` ${c.minutes} minutes before` : ''}. You can also join from the Live Classes page of your account.${sign}`
+        ].filter(Boolean).join('\n'),
+        buttonUrl: c.page_url || '',
+        buttonLabel: 'View live classes',
+        params: [c.first_name, c.title, c.when]
       };
     case 'mc_day_before':
     case 'lc_day_before':
@@ -488,6 +506,19 @@ export const queueLiveClassEvent = async (liveClass, event, { dueAt = null, only
   });
   const minutes = Number(await getSetting('live_class_remind_minutes')) || 15;
   const stamp = event === 'lc_cancelled' ? 'once' : epoch(liveClass.scheduled_start);
+  // Extra details for the "new class scheduled" message.
+  const extra = {};
+  if (event === 'lc_scheduled') {
+    const mins = Math.round((new Date(liveClass.scheduled_end) - new Date(liveClass.scheduled_start)) / MIN);
+    const host = liveClass.tutor_id ? await User.findByPk(liveClass.tutor_id, { attributes: ['first_name', 'last_name'] }) : null;
+    const front = String((await getSetting('frontend_url')) || '').replace(/\/+$/, '');
+    Object.assign(extra, {
+      duration: mins > 0 ? (mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`) : '',
+      tutor: host ? [host.first_name, host.last_name].filter(Boolean).join(' ') : '',
+      description: clip(liveClass.description || '', 600),
+      page_url: front ? `${front}/student/live-classes` : ''
+    });
+  }
   const recipients = [];
   for (const e of students) {
     const u = e.student;
@@ -502,6 +533,7 @@ export const queueLiveClassEvent = async (liveClass, event, { dueAt = null, only
         when: formatWhen(liveClass.scheduled_start, liveClass.timezone),
         link: event === 'lc_starting' ? await liveClassJoinLink(liveClass.id, u.id) : '',
         minutes,
+        ...extra,
         ...(event === 'lc_starting' && { expires_at: new Date(liveClass.scheduled_end).toISOString() })
       },
       dedupe: `lc${liveClass.id}:u${u.id}:${event}:${stamp}`

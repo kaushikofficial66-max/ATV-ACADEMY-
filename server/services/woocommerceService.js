@@ -157,6 +157,14 @@ export const updateProduct = async (productId, changes) => (await wcRequest('put
 /** Moves a product to the WordPress trash (restorable there). */
 export const trashProduct = async (productId) => (await wcRequest('delete', `/products/${encodeURIComponent(productId)}`)).data;
 
+// ---- Coupons (REST v3 /coupons) ----
+export const getCoupon = async (couponId) => (await wcRequest('get', `/coupons/${encodeURIComponent(couponId)}`)).data;
+/** WooCommerce stores codes in lower case and looks them up case-insensitively. */
+export const findCouponByCode = async (code) => (await wcRequest('get', '/coupons', { params: { code: String(code).toLowerCase(), per_page: 5 } })).data.find((c) => String(c.code).toLowerCase() === String(code).toLowerCase()) || null;
+export const createCoupon = async (coupon) => (await wcRequest('post', '/coupons', { data: coupon })).data;
+export const updateCoupon = async (couponId, changes) => (await wcRequest('put', `/coupons/${encodeURIComponent(couponId)}`, { data: changes })).data;
+export const deleteCoupon = async (couponId) => (await wcRequest('delete', `/coupons/${encodeURIComponent(couponId)}`, { params: { force: true } })).data;
+
 /** Checks the API keys by reading one order. */
 export const testConnection = async () => {
   await wcRequest('get', '/orders', { params: { per_page: 1 } });
@@ -181,5 +189,10 @@ export default {
   createProduct,
   updateProduct,
   trashProduct,
+  getCoupon,
+  findCouponByCode,
+  createCoupon,
+  updateCoupon,
+  deleteCoupon,
   testConnection
 };

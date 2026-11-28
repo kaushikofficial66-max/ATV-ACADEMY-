@@ -3,8 +3,9 @@
 import { use } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, RefreshCw } from 'lucide-react';
-import { get } from '@/lib/api/client';
+import { toast } from 'react-toastify';
+import { ArrowLeft, FileText, RefreshCw } from 'lucide-react';
+import { get, downloadFile } from '@/lib/api/client';
 import { EP } from '@/lib/api/endpoints';
 import { Badge, Button, Card, CardHeader, ProgressBar, StatusBadge } from '@/components/ui';
 import { QueryState } from '@/components/feedback/States';
@@ -76,6 +77,11 @@ export default function AdminOrderDetailPage({ params }) {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {order.invoice_number && (
+                    <Button variant="secondary" size="sm" onClick={() => downloadFile(EP.admin.orderInvoice(order.id), 'invoice.pdf').catch(() => toast.error('Could not download the invoice.'))}>
+                      <FileText className="size-4" aria-hidden /> Invoice {order.invoice_number}
+                    </Button>
+                  )}
                   {isStoreOrder(order) && (
                     <Button variant="secondary" size="sm" loading={actions.resyncing(order)} onClick={() => actions.resync(order)}>
                       <RefreshCw className="size-4" aria-hidden /> Resync from store

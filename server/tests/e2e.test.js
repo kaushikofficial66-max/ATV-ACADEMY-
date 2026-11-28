@@ -340,48 +340,47 @@ test('learning: video streaming, 90% completion tracking and progress', async ()
   const tokenAsLogin = await request(app).get('/api/v1/auth/me').set(auth(new URL(`http://x${streamUrl}`).searchParams.get('token')));
   assert.equal(tokenAsLogin.status, 401, 'media tokens are not session tokens');
 
-  // Watch tracking still ticks lectures (resume / checkmarks) but does not change course %.
+  // Course % = completed lessons / all lessons x 90%. This course has 2 lessons, so each one is 45%.
+  // A video lesson completes only at 90% watched; a click on "complete" is not enough.
   let p = await request(app).post(`/api/v1/student/lectures/${state.lecture1}/progress`).set(auth(state.student)).send({ watched_seconds: 50, completed: true });
   assert.equal(p.body.data.lecture_progress.completed, false, 'video lecture needs 90% watched');
-  p = await request(app).post(`/api/v1/student/lectures/${state.lecture1}/progress`).set(auth(state.student)).send({ watched_seconds: 91 });
-  assert.equal(p.body.data.lecture_progress.completed, true);
-  assert.equal(p.body.data.course_progress.completion_percentage, 0, 'watch time alone does not add course progress');
+  assert.equal(p.body.data.course_progress.completion_percentage, 0);
   assert.equal(p.body.data.course_progress.status, 'not_started');
 
-  // Phase 1: each play adds 10% ...
+  // Pressing play adds nothing by itself (no more +10% per click).
   let play = await request(app).post(`/api/v1/student/lectures/${state.lecture1}/play`).set(auth(state.student));
   assert.equal(play.status, 200, play.body.message);
-  assert.equal(play.body.data.counted, true);
-  assert.equal(play.body.data.increment_applied, 10);
-  assert.equal(play.body.data.progress.completion_percentage, 10);
-  assert.equal(play.body.data.progress.status, 'in_progress');
-  // ... a repeat play of the same video within the cooldown window counts once
-  play = await request(app).post(`/api/v1/student/lectures/${state.lecture1}/play`).set(auth(state.student));
   assert.equal(play.body.data.counted, false);
-  assert.equal(play.body.data.reason, 'already_counted_recently');
-  assert.equal(play.body.data.progress.completion_percentage, 10);
+  assert.equal(play.body.data.reason, 'watch_to_complete');
+  assert.equal(play.body.data.progress.completion_percentage, 0);
+  const videoId = lecture.body.data.video.id;
+  for (let i = 0; i < 5; i += 1) await request(app).post(`/api/v1/student/videos/${videoId}/play`).set(auth(state.student));
+  play = await request(app).post(`/api/v1/student/videos/${videoId}/play`).set(auth(state.student));
+  assert.equal(play.body.data.progress.completion_percentage, 0, 'replaying never adds progress');
+
+  // Watching 90% completes the lesson: 1 of 2 = 45%.
+  p = await request(app).post(`/api/v1/student/lectures/${state.lecture1}/progress`).set(auth(state.student)).send({ watched_seconds: 91 });
+  assert.equal(p.body.data.lecture_progress.completed, true);
+  assert.equal(p.body.data.course_progress.completion_percentage, 45);
+  assert.equal(p.body.data.course_progress.completed_lessons, 1);
+  assert.equal(p.body.data.course_progress.total_lessons, 2);
+  assert.equal(p.body.data.course_progress.status, 'in_progress');
+  p = await request(app).post(`/api/v1/student/lectures/${state.lecture1}/progress`).set(auth(state.student)).send({ watched_seconds: 100 });
+  assert.equal(p.body.data.course_progress.completion_percentage, 45, 'a lesson counts once');
 
   const early = await request(app).post(`/api/v1/student/projects/${state.projectId}/submit`).set(auth(state.student)).attach('project_file', Buffer.from('%PDF'), { filename: 'report.pdf', contentType: 'application/pdf' });
   assert.equal(early.status, 403, 'project requires 90% progress');
 
-  // With the cooldown disabled every click counts; progress caps at 90%.
-  await request(app).put('/api/v1/admin/settings/general').set(auth(state.admin)).send({ progress_activity_cooldown_minutes: '0' }).expect(200);
-  const videoId = lecture.body.data.video.id;
-  for (let i = 0; i < 8; i += 1) {
-    play = await request(app).post(`/api/v1/student/videos/${videoId}/play`).set(auth(state.student));
-    assert.equal(play.body.data.counted, true);
-  }
-  assert.equal(play.body.data.progress.completion_percentage, 90);
-  assert.equal(play.body.data.progress.status, 'project_unlocked');
-  assert.equal(play.body.data.progress.can_submit_project, true);
+  // The text lesson is completed by "Mark complete": 2 of 2 = 90%, project unlocked, never above 90% before approval.
+  p = await request(app).post(`/api/v1/student/lectures/${state.lecture2}/progress`).set(auth(state.student)).send({ completed: true });
+  assert.equal(p.body.data.course_progress.completion_percentage, 90);
+  assert.equal(p.body.data.course_progress.status, 'project_unlocked');
+  assert.equal(p.body.data.course_progress.can_submit_project, true);
   play = await request(app).post(`/api/v1/student/videos/${videoId}/play`).set(auth(state.student));
-  assert.equal(play.body.data.counted, false);
-  assert.equal(play.body.data.reason, 'cap_reached');
   assert.equal(play.body.data.progress.completion_percentage, 90, 'never above 90% without project approval');
-  await request(app).put('/api/v1/admin/settings/general').set(auth(state.admin)).send({ progress_activity_cooldown_minutes: '10' }).expect(200);
 
   const { ProgressActivity, Notification } = await import('../models/index.js');
-  assert.equal(await ProgressActivity.count({ where: { user_id: state.studentId } }), 9, 'only counted plays are stored');
+  assert.equal(await ProgressActivity.count({ where: { user_id: state.studentId } }), 8, 'every play is logged for the admin');
   assert.ok(await Notification.findOne({ where: { user_id: state.studentId, type: 'project_unlocked' } }), 'student told the project is unlocked');
 
   const mine = await request(app).get('/api/v1/student/courses').set(auth(state.student));
@@ -509,7 +508,7 @@ test('live classes: scheduling, eligibility and join', async () => {
   const create = await request(app)
     .post('/api/v1/tutor/live-classes')
     .set(auth(state.tutor))
-    .send({ course_id: state.courseId, title: 'Q&A', scheduled_start: start.toISOString(), scheduled_end: new Date(start.getTime() + 3600000).toISOString(), zoom_join_url: 'https://zoom.us/j/123456', zoom_start_url: 'https://zoom.us/s/123456', password: 'abc' });
+    .send({ course_id: state.courseId, lecture_id: state.lecture2, title: 'Q&A', scheduled_start: start.toISOString(), scheduled_end: new Date(start.getTime() + 3600000).toISOString(), zoom_join_url: 'https://zoom.us/j/123456', zoom_start_url: 'https://zoom.us/s/123456', password: 'abc' });
   assert.equal(create.status, 201, create.body.message);
   const classId = create.body.data.live_class.id;
 
@@ -526,15 +525,16 @@ test('live classes: scheduling, eligibility and join', async () => {
   assert.equal(join.body.data.progress_counted, false, 'course already completed - nothing more to add');
   assert.equal(join.body.data.progress.completion_percentage, 100);
 
-  // Joining a live class adds the increment for a student still in progress.
+  // Joining the live class completes the lesson it is held for: 1 of 2 lessons = 45%.
   const learner = await request(app).post('/api/v1/auth/register').send({ first_name: 'Lee', email: 'lee@test.local', password: 'Student123' });
   await request(app).post(`/api/v1/admin/students/${learner.body.data.user.id}/enrollments`).set(auth(state.admin)).send({ course_id: state.courseId }).expect(201);
   const leeJoin = await request(app).post(`/api/v1/student/live-classes/${classId}/join`).set(auth(learner.body.data.token));
   assert.equal(leeJoin.status, 200, leeJoin.body.message);
   assert.equal(leeJoin.body.data.progress_counted, true);
-  assert.equal(leeJoin.body.data.progress.completion_percentage, 10);
+  assert.equal(leeJoin.body.data.progress.completion_percentage, 45);
   const leeAgain = await request(app).post(`/api/v1/student/live-classes/${classId}/join`).set(auth(learner.body.data.token));
-  assert.equal(leeAgain.body.data.progress_counted, false, 'rejoining the same class within the cooldown counts once');
+  assert.equal(leeAgain.body.data.progress_counted, false, 'rejoining the same class counts once');
+  assert.equal(leeAgain.body.data.progress.completion_percentage, 45);
 
   const done = await request(app).patch(`/api/v1/tutor/live-classes/${classId}/status`).set(auth(state.tutor)).send({ status: 'completed' });
   assert.equal(done.status, 200);

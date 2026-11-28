@@ -208,7 +208,7 @@ function LiveClassForm({ role, onDone }) {
           ? 'There are no courses yet. Create a course first.'
           : 'You are not assigned to any course yet. Ask an admin to add you as a tutor of the course (Admin > Courses > course > Tutors).'
         : undefined;
-  const [v, setV] = useState({ course_id: '', section_id: '', title: '', description: '', scheduled_start: '', scheduled_end: '', zoom_join_url: '', meeting_provider: '', meeting_type: '' });
+  const [v, setV] = useState({ notify_students: true, course_id: '', place: '', title: '', description: '', scheduled_start: '', scheduled_end: '', zoom_join_url: '', meeting_provider: '', meeting_type: '' });
   // Which platforms are connected, and the defaults from Settings > Meetings.
   const platforms = useQuery({ queryKey: [...builderKeys.liveClasses(role), 'platforms'], queryFn: () => get(m.liveClasses, { limit: 1 }).then((r) => r.data.platforms) });
   const p = platforms.data || {};
@@ -226,17 +226,25 @@ function LiveClassForm({ role, onDone }) {
   });
 
   const selectCourse = (e) => {
-    setV((s) => ({ ...s, course_id: e.target.value, section_id: '' }));
+    setV((s) => ({ ...s, course_id: e.target.value, place: '' }));
     // A tutor scheduling a class is always its host; admins choose.
     setPicked(isAdmin ? { ids: [], mainId: null } : { ids: [user.id], mainId: user.id });
   };
 
-  // The course's modules (topics): the class and its recording are placed in one of them.
+  // Where the class goes: an existing lesson ("l:<id>", e.g. "Class 5 - Masking") or a new lesson at the end
+  // of a module ("s:<id>"). Its recording is attached to that lesson afterwards.
   const modules = useQuery({
     queryKey: builderKeys.curriculum(role, v.course_id),
     queryFn: () => get(m.curriculum(v.course_id)).then((r) => r.data.sections),
     enabled: Boolean(v.course_id)
   });
+
+  // Picking a lesson fills in the class title from it (still editable).
+  const choosePlace = (e) => {
+    const place = e.target.value;
+    const lesson = place.startsWith('l:') ? (modules.data || []).flatMap((sec) => sec.lectures || []).find((l) => String(l.id) === place.slice(2)) : null;
+    setV((s) => ({ ...s, place, title: lesson && !s.title ? lesson.title : s.title }));
+  };
 
   // Admin with a single-tutor course: that tutor is preselected.
   const tutors = courseTutors.data || [];
@@ -246,7 +254,9 @@ function LiveClassForm({ role, onDone }) {
     () =>
       post(m.liveClasses, {
         ...v,
-        section_id: v.section_id || undefined,
+        place: undefined,
+        section_id: v.place.startsWith('s:') ? v.place.slice(2) : undefined,
+        lecture_id: v.place.startsWith('l:') ? v.place.slice(2) : undefined,
         scheduled_start: new Date(v.scheduled_start).toISOString(),
         scheduled_end: new Date(v.scheduled_end).toISOString(),
         zoom_join_url: provider === 'manual' ? v.zoom_join_url : undefined,
@@ -280,16 +290,22 @@ function LiveClassForm({ role, onDone }) {
         label="Place in"
         htmlFor="lc_section"
         required
-        hint="Choose the topic (module) of the course. Students will see this class there with a LIVE badge, and its recording is added to it afterwards."
+        hint="Pick the lesson this class is for (students see it there with a LIVE badge and the recording is added to it), or add it as a new lesson at the end of a module."
         className="sm:col-span-2"
       >
-        <Select id="lc_section" value={v.section_id} onChange={set('section_id')} required disabled={!v.course_id || modules.isPending}>
-          <option value="">{!v.course_id ? 'Select a course first' : modules.isPending ? 'Loading modules...' : 'Select a module'}</option>
+        <Select id="lc_section" value={v.place} onChange={choosePlace} required disabled={!v.course_id || modules.isPending}>
+          <option value="">{!v.course_id ? 'Select a course first' : modules.isPending ? 'Loading lessons...' : 'Select a lesson'}</option>
           {(modules.data || []).map((sec) => (
-            <option key={sec.id} value={sec.id}>
-              {sec.title}
-              {sec.status === 'inactive' ? ' (hidden from students)' : ''}
-            </option>
+            <optgroup key={sec.id} label={`${sec.title}${sec.status === 'inactive' ? ' (hidden from students)' : ''}`}>
+              {(sec.lectures || []).map((l) => (
+                <option key={l.id} value={`l:${l.id}`}>
+                  {l.title}
+                  {l.lecture_type === 'live_class' ? ' (live class)' : ''}
+                  {l.status && l.status !== 'published' ? ` (${l.status})` : ''}
+                </option>
+              ))}
+              <option value={`s:${sec.id}`}>+ New lesson at the end of {sec.title}</option>
+            </optgroup>
           ))}
         </Select>
         {v.course_id && modules.isSuccess && !modules.data.length && (
@@ -362,6 +378,13 @@ function LiveClassForm({ role, onDone }) {
           <Input id="lc_url" type="url" value={v.zoom_join_url} onChange={set('zoom_join_url')} placeholder="https://..." required />
         </Field>
       )}
+      <label className="flex items-start gap-2 text-sm text-slate-700 sm:col-span-2">
+        <input type="checkbox" className="mt-0.5 size-4 rounded border-slate-300" checked={v.notify_students} onChange={(e) => setV((s) => ({ ...s, notify_students: e.target.checked }))} />
+        <span>
+          Tell the students now
+          <span className="block text-xs text-slate-500">Everyone enrolled in the course gets a notification and an email (and WhatsApp, if set up) with the class details. Reminders before the class are sent either way.</span>
+        </span>
+      </label>
       <div className="sm:col-span-2">
         <Button type="submit" loading={save.isPending} disabled={isAdmin && !effective.ids.length}>
           Schedule

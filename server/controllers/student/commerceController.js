@@ -182,7 +182,7 @@ export const applyCoupon = async (req, res) => {
   if (Array.isArray(req.body.course_ids) && req.body.course_ids.length) {
     const courses = await Course.findAll({ where: { id: { [Op.in]: req.body.course_ids }, status: 'published' } });
     const subtotal = toMoney(courses.reduce((s, c) => s + effectivePrice(c), 0));
-    const { coupon, discount } = await validateCoupon(req.body.code, subtotal);
+    const { coupon, discount } = await validateCoupon(req.body.code, subtotal, { items: courses.map((c) => ({ course_id: c.id, price: toMoney(effectivePrice(c)) })) });
     return successResponse(res, {
       message: 'Coupon applied.',
       data: { coupon: { id: coupon.id, code: coupon.code, description: coupon.description }, subtotal, discount_amount: discount }

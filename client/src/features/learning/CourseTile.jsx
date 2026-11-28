@@ -9,7 +9,7 @@ import { assetUrl, cn } from '@/lib/utils';
  * A learner's course card: cover, title, progress and a clear action.
  * Phones: compact horizontal row (small cover left, details right). sm and up: the large card.
  */
-export default function CourseTile({ id, title, thumbnail, tutors, pct = 0, status, statusLabel, className }) {
+export default function CourseTile({ id, title, thumbnail, tutors, pct = 0, status, statusLabel, lessons, className }) {
   const href = `/student/learn/${id}`;
   const started = Number(pct) > 0;
   const finished = status === 'completed' || Number(pct) >= 100;
@@ -47,6 +47,7 @@ export default function CourseTile({ id, title, thumbnail, tutors, pct = 0, stat
             <span className="font-semibold text-slate-700">{Math.round(Number(pct) || 0)}%</span>
           </div>
           <ProgressBar value={pct} />
+          {lessons && <p className="mt-1.5 text-xs text-slate-500">{lessons} completed</p>}
           <Link
             href={href}
             className="mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-brand-700 text-sm font-medium text-white transition hover:bg-brand-800 active:bg-brand-800 sm:mt-4 sm:h-10"

@@ -152,7 +152,7 @@ export const getCoursePlayer = async (req, res) => {
           { model: RecordedVideo, as: 'video', required: false, where: { status: { [Op.in]: PLAYABLE_VIDEO } }, attributes: ['id', 'title', 'duration_seconds', 'thumbnail_url'] },
           { model: CourseResource, as: 'resources', required: false, where: { status: 'active' }, attributes: ['id', 'title', 'file_name', 'file_type', 'file_size'] },
           { model: Quiz, as: 'quizzes', required: false, where: { status: 'published' }, attributes: ['id', 'title'] },
-          { model: LiveClass, as: 'liveClass', required: false, attributes: ['id', 'status', 'scheduled_start', 'scheduled_end', 'timezone'] }
+          { model: LiveClass, as: 'liveClass', required: false, where: { status: { [Op.ne]: 'cancelled' } }, attributes: ['id', 'status', 'scheduled_start', 'scheduled_end', 'timezone'] }
         ]
       }
     ],
@@ -288,7 +288,8 @@ export const getLecture = async (req, res) => {
     LectureProgress.findOne({ where: { user_id: req.user.id, lecture_id: lecture.id } })
   ]);
 
-  const liveClass = lecture.lecture_type === 'live_class' ? await LiveClass.findOne({ where: { lecture_id: lecture.id }, attributes: ['id', 'status', 'scheduled_start', 'scheduled_end', 'timezone'] }) : null;
+  // A live-class lesson, or a curriculum lesson a class was scheduled for.
+  const liveClass = await LiveClass.findOne({ where: { lecture_id: lecture.id, status: { [Op.ne]: 'cancelled' } }, attributes: ['id', 'status', 'scheduled_start', 'scheduled_end', 'timezone'], order: [['scheduled_start', 'DESC']] });
 
   let videoData = null;
   if (video) {

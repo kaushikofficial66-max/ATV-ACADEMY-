@@ -10,7 +10,7 @@ import { platformStatus, resolveChoice, createRoom, updateRoom, deleteRoom, host
 import { queueLiveClassEvent } from '../../services/messagingService.js';
 import { notifyUsers, getCourseStudentIds } from '../../services/notificationService.js';
 import { getSetting } from '../../services/settingsService.js';
-import { markAbsentees, assertClassSection, createClassLecture, syncClassLecture, removeClassLectureIfEmpty } from '../../services/liveClassService.js';
+import { markAbsentees, assertClassSection, assertClassLesson, createClassLecture, syncClassLecture, removeClassLectureIfEmpty } from '../../services/liveClassService.js';
 
 const INCLUDES = [
   { model: Course, as: 'course', attributes: ['id', 'title', 'slug', 'thumbnail_url'] },
@@ -109,7 +109,8 @@ export const listLiveClasses = async (req, res) => {
  *   meeting_provider: zoom | webinar_gg | manual (default: Settings > Meetings), meeting_type: meeting | webinar,
  *   zoom_join_url (the link for "manual"), password,
  *   create_zoom_meeting: false (older clients: same as meeting_provider manual),
- *   tutor_ids: [..] (one or more course tutors; required for admins), tutor_id (host, optional) }
+ *   tutor_ids: [..] (one or more course tutors; required for admins), tutor_id (host, optional),
+ *   lecture_id (an existing lesson the class is for) or section_id (module: a new lesson is added) }
  */
 export const createLiveClass = async (req, res) => {
   const course = await assertCourseManager(req.user, req.body.course_id);
@@ -119,7 +120,9 @@ export const createLiveClass = async (req, res) => {
   if (start < new Date(Date.now() - 5 * 60 * 1000)) throw ApiError.badRequest('scheduled_start must be in the future.');
 
   const tutors = await resolveTutors(req, course.id);
-  const sectionId = req.body.section_id ? (await assertClassSection(course.id, req.body.section_id)).id : null;
+  // Either an existing lesson (lecture_id: the class is held for it) or a module (section_id: a new lesson is added).
+  const lesson = req.body.lecture_id ? await assertClassLesson(course.id, req.body.lecture_id) : null;
+  const sectionId = lesson ? lesson.section_id : req.body.section_id ? (await assertClassSection(course.id, req.body.section_id)).id : null;
 
   const timezone = req.body.timezone || (await getSetting('timezone'));
   const manual = pick(req.body, ['zoom_meeting_id', 'zoom_join_url', 'zoom_start_url', 'password']);
@@ -153,6 +156,7 @@ export const createLiveClass = async (req, res) => {
       {
         course_id: course.id,
         section_id: sectionId,
+        lecture_id: lesson ? lesson.id : null,
         tutor_id: tutors.hostId,
         title: req.body.title,
         description: req.body.description || null,
@@ -165,7 +169,7 @@ export const createLiveClass = async (req, res) => {
       { transaction }
     );
     await saveTutorAssignments(created.id, tutors, transaction);
-    if (sectionId) await createClassLecture(created, { transaction });
+    if (sectionId && !lesson) await createClassLecture(created, { transaction });
     return created;
   });
 
@@ -187,6 +191,10 @@ export const createLiveClass = async (req, res) => {
       `"${liveClass.title}" for ${course.title} is scheduled on ${formatWhen(start, timezone)}.`,
       'live_class_scheduled'
     );
+    // Email (+ WhatsApp) with the class details to every student who bought / is enrolled in the course.
+    if (String(await getSetting('live_class_notify_scheduled', 'true')) !== 'false') {
+      await queueLiveClassEvent(liveClass, 'lc_scheduled').catch((e) => console.error('[Live class] scheduled message:', e.message));
+    }
   }
 
   return successResponse(res, {

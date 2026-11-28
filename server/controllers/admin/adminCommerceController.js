@@ -9,7 +9,9 @@ import {
   Role,
   Course,
   Enrollment,
-  TutorPayout
+  TutorPayout,
+  StorePlan,
+  MasterClass
 } from '../../models/index.js';
 import { successResponse } from '../../utils/apiResponse.js';
 import ApiError from '../../utils/ApiError.js';
@@ -21,6 +23,10 @@ import { notifyUser } from '../../services/notificationService.js';
 import { getTutorEarnings } from '../../services/earningsService.js';
 import { syncOrderById, reconcileRecentOrders } from '../../services/woocommerceSyncService.js';
 import { ensureProductForCourse, syncCoursesFromStore } from '../../services/woocommerceProductService.js';
+import { parseRange, invoiceSummary as gstInvoiceSummary, buildInvoiceExport } from '../../services/gstReportService.js';
+import { invoicePdfForOrder, invoiceFileName } from '../../services/invoiceService.js';
+import { syncCouponToStore, deleteCouponFromStore, idList } from '../../services/couponStoreService.js';
+import { isWooCommerceEnabled } from '../../services/woocommerceService.js';
 
 /** WooCommerce is the source of truth for store orders: payment state and refunds change there only. */
 const assertNotStoreOrder = (order, action) => {
@@ -264,11 +270,16 @@ export const syncCourseProducts = async (req, res) => {
 // Coupons
 // ==========================================================================
 
-const COUPON_FIELDS = ['description', 'discount_type', 'discount_value', 'minimum_order_amount', 'maximum_discount', 'usage_limit', 'start_at', 'expires_at', 'status'];
+const COUPON_FIELDS = [
+  'description', 'discount_type', 'discount_value', 'minimum_order_amount', 'maximum_discount', 'usage_limit', 'start_at', 'expires_at', 'status',
+  'course_ids', 'store_plan_ids', 'master_class_ids', 'usage_limit_per_user', 'individual_use'
+];
 
 const normalizeCoupon = (body) => {
   const data = pick(body, COUPON_FIELDS);
-  for (const key of ['minimum_order_amount', 'maximum_discount', 'usage_limit']) if (data[key] === '') data[key] = null;
+  for (const key of ['minimum_order_amount', 'maximum_discount', 'usage_limit', 'usage_limit_per_user']) if (data[key] === '') data[key] = null;
+  for (const key of ['course_ids', 'store_plan_ids', 'master_class_ids']) if (data[key] !== undefined) data[key] = idList(data[key]);
+  if (data.individual_use !== undefined) data.individual_use = data.individual_use === true || data.individual_use === 'true' || data.individual_use === 1;
   if (data.discount_type === 'percentage' && data.discount_value !== undefined && (Number(data.discount_value) <= 0 || Number(data.discount_value) > 100)) {
     throw ApiError.badRequest('Percentage discount must be between 0 and 100.');
   }
@@ -281,6 +292,42 @@ const normalizeCoupon = (body) => {
 /** Reports coupons past their expiry as `expired` (and persists it). */
 const syncExpired = async () => {
   await Coupon.update({ status: 'expired' }, { where: { status: 'active', expires_at: { [Op.lt]: new Date() } } });
+};
+
+/** "Coupon created and updated on the store." / "... but the store was not updated: <reason>" */
+const couponMessage = (base, sync) => {
+  if (sync?.synced) return `${base} and updated on the store.`;
+  if (sync?.error) return `${base}, but the store was not updated: ${sync.error}`;
+  return `${base}.`;
+};
+
+/** POST /admin/coupons/:couponId/sync - push the coupon to WooCommerce again (also reads back its store usage). */
+export const syncCoupon = async (req, res) => {
+  const coupon = await Coupon.findByPk(req.params.couponId);
+  if (!coupon) throw ApiError.notFound('Coupon not found.');
+  const sync = await syncCouponToStore(coupon);
+  if (sync.skipped) throw ApiError.badRequest('Enable WooCommerce and add REST API keys in Admin > Settings > Woocommerce first.');
+  if (sync.error) throw ApiError.badRequest(`The store was not updated: ${sync.error}`);
+  return successResponse(res, { message: 'Coupon updated on the store.', data: { coupon: await coupon.reload(), store_sync: sync } });
+};
+
+/** GET /admin/coupons/targets - what a coupon can be limited to, and whether each has a store product. */
+export const listCouponTargets = async (req, res) => {
+  const [courses, plans, masterClasses, storeEnabled] = await Promise.all([
+    Course.findAll({ attributes: ['id', 'title', 'status', 'woocommerce_product_id'], order: [['title', 'ASC']] }),
+    StorePlan.findAll({ attributes: ['id', 'name', 'status', 'woocommerce_product_id'], order: [['name', 'ASC']] }),
+    MasterClass.findAll({ attributes: ['id', 'title', 'status', 'start_at', 'woocommerce_product_id'], order: [['start_at', 'DESC']] }),
+    isWooCommerceEnabled()
+  ]);
+  const row = (r, label) => ({ id: r.id, label: r[label], status: r.status, has_product: Boolean(r.woocommerce_product_id) });
+  return successResponse(res, {
+    data: {
+      store_enabled: Boolean(storeEnabled),
+      courses: courses.map((r) => row(r, 'title')),
+      store_plans: plans.map((r) => row(r, 'name')),
+      master_classes: masterClasses.map((r) => row(r, 'title'))
+    }
+  });
 };
 
 /** GET /admin/coupons?status=&search= */
@@ -311,7 +358,8 @@ export const createCoupon = async (req, res) => {
     status: data.status || 'active',
     created_by: req.user.id
   });
-  return successResponse(res, { statusCode: 201, message: 'Coupon created.', data: { coupon } });
+  const sync = await syncCouponToStore(coupon);
+  return successResponse(res, { statusCode: 201, message: couponMessage('Coupon created', sync), data: { coupon: await coupon.reload(), store_sync: sync } });
 };
 
 /** GET /admin/coupons/:couponId - coupon with usage history. */
@@ -345,7 +393,8 @@ export const updateCoupon = async (req, res) => {
   // Re-activating an extended coupon.
   if (!data.status && coupon.status === 'expired' && new Date(end) > new Date()) data.status = 'active';
   await coupon.update(data);
-  return successResponse(res, { message: 'Coupon updated.', data: { coupon } });
+  const sync = await syncCouponToStore(coupon);
+  return successResponse(res, { message: couponMessage('Coupon updated', sync), data: { coupon: await coupon.reload(), store_sync: sync } });
 };
 
 /** PATCH /admin/coupons/:couponId/status { status: active|inactive } */
@@ -354,7 +403,8 @@ export const updateCouponStatus = async (req, res) => {
   if (!coupon) throw ApiError.notFound('Coupon not found.');
   if (req.body.status === 'active' && new Date(coupon.expires_at) < new Date()) throw ApiError.badRequest('This coupon has expired. Extend expires_at first.');
   await coupon.update({ status: req.body.status });
-  return successResponse(res, { message: `Coupon ${req.body.status}.`, data: { coupon } });
+  const sync = await syncCouponToStore(coupon);
+  return successResponse(res, { message: couponMessage(`Coupon ${req.body.status}`, sync), data: { coupon: await coupon.reload(), store_sync: sync } });
 };
 
 /** DELETE /admin/coupons/:couponId - only unused coupons (otherwise deactivate). */
@@ -364,6 +414,8 @@ export const deleteCoupon = async (req, res) => {
   if ((await CouponUsage.count({ where: { coupon_id: coupon.id } })) || (await Order.count({ where: { coupon_id: coupon.id } }))) {
     throw ApiError.conflict('This coupon has been used. Set it to inactive instead.');
   }
+  if (Number(coupon.woocommerce_usage_count) > 0) throw ApiError.conflict('This coupon has been used on the store. Set it to inactive instead.');
+  await deleteCouponFromStore(coupon);
   await coupon.destroy();
   return successResponse(res, { message: 'Coupon deleted.' });
 };
@@ -469,4 +521,37 @@ export default {
   createPayout,
   updatePayout,
   listCourseOptions
+};
+
+// ==========================================================================
+// GST invoices (date range, India time)
+// ==========================================================================
+
+const sendFile = (res, { fileName, contentType, body }) => {
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+  res.setHeader('Cache-Control', 'no-store');
+  return res.send(body);
+};
+
+/** GET /admin/invoices/summary?from=YYYY-MM-DD&to=YYYY-MM-DD - totals, series, gaps and paid orders without an invoice. */
+export const invoiceSummary = async (req, res) => {
+  const range = parseRange(req.query.from, req.query.to);
+  return successResponse(res, { data: await gstInvoiceSummary(range) });
+};
+
+/** GET /admin/invoices/export?from=&to=&format=zip|csv - ZIP of every invoice PDF + GSTR-1 sheets, or the register CSV. */
+export const exportInvoices = async (req, res) => {
+  const range = parseRange(req.query.from, req.query.to);
+  const format = req.query.format === 'csv' ? 'csv' : 'zip';
+  return sendFile(res, await buildInvoiceExport(range, format));
+};
+
+/** GET /admin/orders/:orderId/invoice - the invoice PDF of one order. */
+export const downloadOrderInvoice = async (req, res) => {
+  const order = await Order.findByPk(req.params.orderId);
+  if (!order) throw ApiError.notFound('Order not found.');
+  if (!order.invoice_number) throw ApiError.badRequest('No invoice has been issued for this order.');
+  const pdf = await invoicePdfForOrder(order);
+  return sendFile(res, { fileName: invoiceFileName(order), contentType: 'application/pdf', body: pdf });
 };

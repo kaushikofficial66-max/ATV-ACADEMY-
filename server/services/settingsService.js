@@ -26,12 +26,10 @@ export const SETTING_DEFINITIONS = {
   tutor_revenue_share_percent: { group: 'general', default: '70', type: 'number' },
   // A lecture is ticked as watched once this % of its video is watched (curriculum checkmarks / resume).
   lecture_completion_threshold: { group: 'general', default: '90', type: 'number' },
-  // 90% completion rule: each recorded-video play / live-class join adds this much progress...
-  progress_increment_percent: { group: 'general', default: '10', type: 'number' },
-  // ...up to this cap (the project unlocks here; only project approval takes the course to 100%).
+  // Course progress = completed lessons / all lessons x this cap (the final project unlocks here; only
+  // project approval takes the course to 100%). A lesson completes at lecture_completion_threshold watched, or
+  // when the student joined the live class held for it.
   progress_auto_cap_percent: { group: 'general', default: '90', type: 'number' },
-  // Repeated plays/joins of the same video or class within this window count once (0 = every click counts).
-  progress_activity_cooldown_minutes: { group: 'general', default: '10', type: 'number' },
   live_class_join_window_minutes: { group: 'general', default: '15', type: 'number' },
   community_moderation: { group: 'general', default: 'false', type: 'boolean' },
   auto_approve_reviews: { group: 'general', default: 'false', type: 'boolean' },
@@ -130,7 +128,9 @@ export const SETTING_DEFINITIONS = {
   // Automatic messages (email + WhatsApp). Master class reminders are switched per class in Admin > Master classes.
   messaging_email_enabled: { group: 'messaging', default: 'true', type: 'boolean' },
   messaging_whatsapp_enabled: { group: 'messaging', default: 'true', type: 'boolean' },
-  // Course live classes: email + WhatsApp to enrolled students, a day before and shortly before the start.
+  // Course live classes: email + WhatsApp to enrolled students when a class is scheduled, a day before and
+  // shortly before the start.
+  live_class_notify_scheduled: { group: 'messaging', default: 'true', type: 'boolean' },
   live_class_remind_day_before: { group: 'messaging', default: 'true', type: 'boolean' },
   live_class_remind_before_start: { group: 'messaging', default: 'true', type: 'boolean' },
   live_class_remind_minutes: { group: 'messaging', default: '15', type: 'number' },
@@ -139,6 +139,7 @@ export const SETTING_DEFINITIONS = {
   // {{1}} first name, {{2}} class title, {{3}} date and time, {{4}} join link (starting soon / confirmation).
   whatsapp_template_language: { group: 'messaging', default: 'en' },
   whatsapp_template_mc_confirmed: { group: 'messaging', default: '' },
+  whatsapp_template_class_scheduled: { group: 'messaging', default: '' },
   whatsapp_template_class_day_before: { group: 'messaging', default: '' },
   whatsapp_template_class_starting: { group: 'messaging', default: '' },
   whatsapp_template_class_rescheduled: { group: 'messaging', default: '' },

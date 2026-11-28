@@ -485,3 +485,73 @@ test('live class on webinar.gg: created from the admin form, students join with 
   assert.equal(list.body.data.platforms.webinar_gg, true);
   assert.equal(list.body.data.platforms.default_provider, 'webinar_gg');
 });
+
+/* ------------------------------------------------------------------ class held for an existing curriculum lesson */
+
+test('a live class can be scheduled for an existing lesson: no extra lesson, students see it there, cancelling keeps the lesson', async () => {
+  const { User, Role, Category, Course, CourseTutor, CourseSection, Lecture, Enrollment } = models;
+  const tutorRole = await Role.findOne({ where: { name: 'tutor' } });
+  const tutor = await User.create({ role_id: tutorRole.id, first_name: 'Lena', email: 'lena@test.local', password_hash: 'x', status: 'active' });
+  const category = await Category.create({ name: 'Motion', slug: 'motion' });
+  const course = await Course.create({ category_id: category.id, created_by: tutor.id, title: 'After Effects', slug: 'after-effects', status: 'published' });
+  await CourseTutor.create({ course_id: course.id, tutor_id: tutor.id });
+  const section = await CourseSection.create({ course_id: course.id, title: 'Classes', sort_order: 1 });
+  const lesson = await Lecture.create({ section_id: section.id, title: 'Class 5 - Masking', lecture_type: 'video', sort_order: 5, status: 'published' });
+  const other = await Course.create({ category_id: category.id, created_by: tutor.id, title: 'Other', slug: 'other-course', status: 'published' });
+  const otherSection = await CourseSection.create({ course_id: other.id, title: 'X', sort_order: 1 });
+  const foreign = await Lecture.create({ section_id: otherSection.id, title: 'Not this course', lecture_type: 'video', sort_order: 1, status: 'published' });
+
+  const start = new Date(Date.now() + 2 * 86400000);
+  const body = (extra) => ({ course_id: course.id, title: 'Class 5 - Masking (live)', scheduled_start: start.toISOString(), scheduled_end: new Date(start.getTime() + 3600000).toISOString(), tutor_ids: [tutor.id], meeting_provider: 'manual', zoom_join_url: 'https://meet.example/abc', notify_students: false, ...extra });
+
+  const wrong = await request(app).post('/api/v1/admin/live-classes').set(auth(state.admin)).send(body({ lecture_id: foreign.id }));
+  assert.equal(wrong.status, 400);
+
+  const reg = await request(app).post('/api/v1/auth/register').send({ first_name: 'Ana', last_name: 'Student', email: 'ana@test.local', password: 'Student123', phone: '9876543211' });
+  const ana = await User.findOne({ where: { email: 'ana@test.local' } });
+  await Enrollment.create({ user_id: ana.id, course_id: course.id, status: 'active' });
+  // a student of another course must not get this class's email
+  const outsider = await User.create({ role_id: (await Role.findOne({ where: { name: 'student' } })).id, first_name: 'Olu', email: 'olu@test.local', password_hash: 'x', status: 'active' });
+  await Enrollment.create({ user_id: outsider.id, course_id: other.id, status: 'active' });
+  const mailsBefore = fakes.mail.length;
+
+  const created = await request(app).post('/api/v1/admin/live-classes').set(auth(state.admin)).send(body({ lecture_id: lesson.id, notify_students: true, description: 'Track mattes and roto.' }));
+  assert.equal(created.status, 201, created.body.message);
+  const lc = created.body.data.live_class;
+  assert.equal(Number(lc.lecture_id), lesson.id);
+  assert.equal(Number(lc.section_id), section.id);
+  assert.equal(await Lecture.count({ where: { section_id: section.id } }), 1, 'no extra lesson was added');
+
+  // Everyone enrolled in the course is emailed the class details right away.
+  await queue();
+  const sent = fakes.mail.slice(mailsBefore);
+  const toAna = sent.find((m) => m.to.includes('ana@test.local') && /New live class/.test(mailText(m)));
+  assert.ok(toAna, 'enrolled student emailed');
+  assert.match(mailText(toAna), /After Effects/);
+  assert.match(mailText(toAna), /Duration: 1 h/);
+  assert.match(mailText(toAna), /Tutor: Lena/);
+  assert.match(mailText(toAna), /Track mattes and roto/);
+  assert.ok(!sent.some((m) => m.to.includes('olu@test.local')), 'students of other courses are not emailed');
+
+  const twice = await request(app).post('/api/v1/admin/live-classes').set(auth(state.admin)).send(body({ lecture_id: lesson.id }));
+  assert.equal(twice.status, 409, 'one upcoming class per lesson');
+
+  const studentAuth = auth(reg.body.data.token);
+  const curriculum = await request(app).get(`/api/v1/student/courses/${course.id}/learn`).set(studentAuth);
+  assert.equal(curriculum.status, 200, curriculum.body.message);
+  const listed = curriculum.body.data.curriculum[0].lectures.find((l) => l.id === lesson.id);
+  assert.equal(listed.liveClass?.id, lc.id, 'the lesson shows the class');
+  const page = await request(app).get(`/api/v1/student/lectures/${lesson.id}`).set(studentAuth);
+  assert.equal(page.status, 200, page.body.message);
+  assert.equal(page.body.data.lecture.live_class?.id, lc.id);
+
+  const cancel = await request(app).patch(`/api/v1/admin/live-classes/${lc.id}/status`).set(auth(state.admin)).send({ status: 'cancelled' });
+  assert.equal(cancel.status, 200, cancel.body.message);
+  assert.ok(await Lecture.findByPk(lesson.id), 'the curriculum lesson is never deleted');
+  const after = await request(app).get(`/api/v1/student/courses/${course.id}/learn`).set(studentAuth);
+  assert.equal(after.body.data.curriculum[0].lectures.find((l) => l.id === lesson.id).liveClass, null, 'cancelled class hidden from students');
+
+  const del = await request(app).delete(`/api/v1/admin/live-classes/${lc.id}`).set(auth(state.admin));
+  assert.equal(del.status, 200, del.body.message);
+  assert.ok(await Lecture.findByPk(lesson.id), 'still there after deleting the class');
+});

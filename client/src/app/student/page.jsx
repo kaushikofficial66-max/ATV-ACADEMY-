@@ -11,6 +11,7 @@ import { QueryState, EmptyState } from '@/components/feedback/States';
 import { Loader } from '@/components/feedback/Loader';
 import { useAuth } from '@/features/auth/AuthProvider';
 import CourseTile from '@/features/learning/CourseTile';
+import { lessonCount } from '@/features/learning/ProgressSummary';
 import LockedCourseTile from '@/features/learning/LockedCourseTile';
 import { learningKeys } from '@/features/learning/keys';
 import { formatDateTime } from '@/lib/utils';
@@ -113,6 +114,7 @@ export default function StudentDashboardPage() {
                         pct={c.completion_percentage}
                         status={c.progress?.status}
                         statusLabel={c.progress?.status_label}
+                        lessons={lessonCount(c.progress)}
                       />
                     ))}
                   </div>

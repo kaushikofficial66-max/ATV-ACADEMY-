@@ -11,6 +11,7 @@ import { isR2Configured } from './r2Service.js';
 import { reconcileRecentOrders } from './woocommerceSyncService.js';
 import { syncCoursesFromStore } from './woocommerceProductService.js';
 import { planReminders, processQueue } from './messagingService.js';
+import { syncDueCoupons } from './couponStoreService.js';
 
 const REMINDER_MINUTES = 30;
 const AUTO_COMPLETE_AFTER_MINUTES = 30;
@@ -97,6 +98,8 @@ export const startScheduler = () => {
   cron.schedule('*/10 * * * *', safely('complete-live-classes', completeEndedClasses));
   cron.schedule('15 * * * *', safely('expire-enrollments', expireEnrollments));
   cron.schedule('20 * * * *', safely('expire-coupons', expireCoupons));
+  // WooCommerce coupons: publish the ones whose start time arrived, withdraw expired ones, retry failed pushes.
+  cron.schedule('*/5 * * * *', safely('woocommerce-coupons', syncDueCoupons));
   cron.schedule('30 3 * * *', safely('cancel-stale-orders', cancelStaleOrders));
   // Email + WhatsApp: queue the reminders that are due (master classes, live classes) and send the queue.
   cron.schedule('* * * * *', safely('message-reminders', planReminders));

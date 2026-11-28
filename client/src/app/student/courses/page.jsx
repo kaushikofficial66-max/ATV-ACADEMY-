@@ -10,6 +10,7 @@ import { QueryState, EmptyState } from '@/components/feedback/States';
 import { Loader } from '@/components/feedback/Loader';
 import { learningKeys } from '@/features/learning/keys';
 import CourseTile from '@/features/learning/CourseTile';
+import { lessonCount } from '@/features/learning/ProgressSummary';
 import LockedCourseTile from '@/features/learning/LockedCourseTile';
 import { cn, fullName } from '@/lib/utils';
 
@@ -82,6 +83,7 @@ export default function MyCoursesPage() {
                     pct={e.progress?.completion_percentage ?? 0}
                     status={e.progress?.status}
                     statusLabel={e.progress?.status_label}
+                    lessons={lessonCount(e.progress)}
                   />
                 ))}
               </div>

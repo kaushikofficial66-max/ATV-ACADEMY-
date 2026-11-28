@@ -88,7 +88,7 @@ export default function ModuleList({ courseId, curriculum = [], activeLectureId,
                         </span>
                         <span className={cn('min-w-0 flex-1 leading-snug', active && 'font-semibold')}>
                           {l.title}
-                          {l.lecture_type === 'live_class' && (
+                          {(l.lecture_type === 'live_class' || l.liveClass) && (
                             <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <LiveBadge status={l.liveClass?.status} />
                               {l.liveClass?.status === 'scheduled' && <span className="text-xs font-normal text-slate-500">{formatDateTime(l.liveClass.scheduled_start)}</span>}

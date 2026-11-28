@@ -13,7 +13,8 @@
     "create-admin": "node scripts/createAdmin.js",
     "vimeo:to-folder": "node scripts/moveVimeoToFolder.js",
     "zoom:enable-recording": "node scripts/enableClassRecording.js",
-    "curriculum:seed": "node scripts/seedCurriculum.js"
+    "curriculum:seed": "node scripts/seedCurriculum.js",
+    "progress:recalculate": "node scripts/recalculateProgress.js"
   },
   "keywords": [],
   "author": "",

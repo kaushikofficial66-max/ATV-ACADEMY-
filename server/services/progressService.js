@@ -12,7 +12,8 @@ import {
   VideoProgress,
   Course,
   User,
-  ProgressActivity
+  ProgressActivity,
+  LiveClass
 } from '../models/index.js';
 import { getSetting } from './settingsService.js';
 import { issueCompletionCertificate } from './certificateService.js';
@@ -36,20 +37,21 @@ export const courseRequiresProject = async (courseId) =>
 export const hasApprovedProject = async (enrollmentId) =>
   Boolean(await ProjectSubmission.findOne({ where: { enrollment_id: enrollmentId, status: 'approved' }, attributes: ['id'] }));
 
-/** The progress rule settings (admin-configurable). */
+/**
+ * Course progress rule (like Udemy / PW):
+ *   course % = completed lessons / all published lessons x cap (90%)
+ *   a lesson is completed when its recording is watched to `lecture_completion_threshold` (90%), when the student
+ *   joined the live class held for it, or (lessons without a video) when it is marked complete. Each lesson counts
+ *   once; replaying adds nothing. Lessons not taught yet count in the total.
+ *   The last 10%: final project approved -> 100% + certificate (no project: all lessons done completes the course).
+ */
 export const getProgressRules = async () => {
-  const [increment, cap, cooldown] = await Promise.all([
-    getSetting('progress_increment_percent'),
-    getSetting('progress_auto_cap_percent'),
-    getSetting('progress_activity_cooldown_minutes')
-  ]);
-  const safeCap = Math.min(100, Math.max(1, Number(cap) || 90));
-  return {
-    increment: Math.min(safeCap, Math.max(0.01, Number(increment) || 10)),
-    cap: safeCap,
-    cooldownMinutes: Math.max(0, Number(cooldown) || 0)
-  };
+  const cap = Math.min(100, Math.max(1, Number(await getSetting('progress_auto_cap_percent')) || 90));
+  return { cap };
 };
+
+/** Course % from lessons: completed / total, scaled to the cap. */
+export const lessonPercent = (completed, total, cap) => (total > 0 ? round2(Math.min(cap, (Math.min(completed, total) / total) * cap)) : 0);
 
 const STATUS_LABELS = {
   not_started: 'Not started',
@@ -66,7 +68,7 @@ const STATUS_LABELS = {
  *  -> pending_approval (project submitted) -> completed (approved, 100%)
  *  A rejected project gives `resubmission_required` (stays at 90%).
  */
-export const describeProgress = ({ enrollment, autoPct, rules, requiresProject, latestSubmission }) => {
+export const describeProgress = ({ enrollment, autoPct, rules, requiresProject, latestSubmission, completedLessons = 0, totalLessons = 0 }) => {
   const completed = enrollment.status === 'completed';
   let status;
   if (completed) status = 'completed';
@@ -80,7 +82,9 @@ export const describeProgress = ({ enrollment, autoPct, rules, requiresProject, 
     completion_percentage: completed ? 100 : Number(enrollment.completion_percentage),
     auto_progress_percentage: round2(autoPct),
     progress_cap_percentage: rules.cap,
-    increment_percentage: rules.increment,
+    // "7 of 12" shown next to the %
+    completed_lessons: completedLessons,
+    total_lessons: totalLessons,
     status,
     status_label: STATUS_LABELS[status],
     requires_project: requiresProject,
@@ -91,8 +95,6 @@ export const describeProgress = ({ enrollment, autoPct, rules, requiresProject, 
   };
 };
 
-const sumIncrements = async (enrollmentId, transaction = null) =>
-  Number((await ProgressActivity.sum('increment_percent', { where: { enrollment_id: enrollmentId }, transaction })) || 0);
 
 const latestSubmissionFor = (enrollmentId) =>
   ProjectSubmission.findOne({
@@ -102,13 +104,12 @@ const latestSubmissionFor = (enrollmentId) =>
   });
 
 /**
- * Recomputes course_progress and enrollment.completion_percentage with the
- * 90% completion rule:
- *  - auto progress = SUM of counted play/join increments, capped at 90%;
- *  - with an active final project, only project approval takes the course to
- *    100% (enrollment `completed`) and issues the certificate immediately;
- *  - without a project, reaching the cap completes the course.
- * Lecture counts are kept for the curriculum view (checkmarks / resume).
+ * Recomputes course_progress and enrollment.completion_percentage (see getProgressRules):
+ *  - auto progress = completed lessons / all published lessons x 90%;
+ *  - with an active final project, only project approval takes the course to 100% (enrollment `completed`)
+ *    and issues the certificate immediately;
+ *  - without a project, finishing every lesson completes the course.
+ * Sends "Final project unlocked" once, when the student first reaches the cap.
  */
 export const recalculateCourseProgress = async (enrollmentId, { lastLectureId = null, approvedBy = null } = {}) => {
   const enrollment = await Enrollment.findByPk(enrollmentId);
@@ -121,7 +122,7 @@ export const recalculateCourseProgress = async (enrollmentId, { lastLectureId = 
     ? await LectureProgress.count({ where: { user_id: enrollment.user_id, lecture_id: { [Op.in]: lectureIds }, completed: true } })
     : 0;
 
-  const autoPct = Math.min(rules.cap, await sumIncrements(enrollment.id));
+  const autoPct = lessonPercent(completedLectures, totalLectures, rules.cap);
   const requiresProject = await courseRequiresProject(enrollment.course_id);
   const projectApproved = await hasApprovedProject(enrollment.id);
   const isComplete = projectApproved || (!requiresProject && autoPct >= rules.cap);
@@ -131,6 +132,7 @@ export const recalculateCourseProgress = async (enrollmentId, { lastLectureId = 
   const overall = wasCompleted || becomesCompleted ? 100 : round2(autoPct);
 
   const [progress] = await CourseProgress.findOrCreate({ where: { enrollment_id: enrollment.id }, defaults: { enrollment_id: enrollment.id } });
+  const before = Number(progress.completion_percentage) || 0;
   await progress.update({
     total_lectures: totalLectures,
     completed_lectures: completedLectures,
@@ -154,6 +156,15 @@ export const recalculateCourseProgress = async (enrollmentId, { lastLectureId = 
       reference_type: 'enrollment',
       reference_id: enrollment.id
     });
+  } else if (requiresProject && !projectApproved && enrollment.status === 'active' && before < rules.cap && autoPct >= rules.cap) {
+    const course = await Course.findByPk(enrollment.course_id, { attributes: ['title'] });
+    await notifyUser(enrollment.user_id, {
+      title: 'Final project unlocked',
+      message: `You finished every lesson of "${course?.title}" (${rules.cap}%). Submit your final project to complete the course and get your certificate.`,
+      type: 'project_unlocked',
+      reference_type: 'course',
+      reference_id: enrollment.course_id
+    });
   }
 
   const latestSubmission = requiresProject || projectApproved ? await latestSubmissionFor(enrollment.id) : null;
@@ -164,71 +175,58 @@ export const recalculateCourseProgress = async (enrollmentId, { lastLectureId = 
     lecture_completion_percentage: totalLectures ? round2((completedLectures / totalLectures) * 100) : 0,
     project_approved: projectApproved,
     enrollment_status: enrollment.status,
-    ...describeProgress({ enrollment, autoPct, rules, requiresProject, latestSubmission })
+    ...describeProgress({ enrollment, autoPct, rules, requiresProject, latestSubmission, completedLessons: completedLectures, totalLessons: totalLectures })
   };
 };
 
+/** Marks one lesson completed for a student (live class attended). Returns true when it was not completed before. */
+const completeLesson = async (enrollment, lectureId) => {
+  const [lp, created] = await LectureProgress.findOrCreate({
+    where: { user_id: enrollment.user_id, lecture_id: lectureId },
+    defaults: { user_id: enrollment.user_id, lecture_id: lectureId, enrollment_id: enrollment.id, completed: true, completed_at: new Date(), completion_percentage: 100 }
+  });
+  if (created) return true;
+  if (lp.completed) return false;
+  await lp.update({ enrollment_id: enrollment.id, completed: true, completed_at: new Date(), completion_percentage: 100 });
+  return true;
+};
+
 /**
- * Phase 1: adds the fixed increment when a student plays a recorded video or
- * joins a live class. Never goes above the cap. Repeated plays/joins of the
- * same item within the cooldown window count once. Row-locked so concurrent
- * clicks cannot overshoot the cap.
- * Returns { counted, reason, increment_applied, progress }.
+ * A student played a recording or joined a live class. Logged for the admin's student insights.
+ *  - live class join: the lesson the class was held for is completed (attending = done);
+ *  - video play: nothing yet - the lesson completes once 90% of the video is watched (recordLectureProgress).
+ * Returns { counted, reason, increment_applied, progress } (counted = a lesson was completed by this).
  */
 export const recordProgressActivity = async ({ enrollment, type, referenceId = null }) => {
-  const rules = await getProgressRules();
-  let result = { counted: false, reason: null, increment_applied: 0 };
-  let reachedCap = false;
-
   if (enrollment.status !== 'active') {
-    result.reason = enrollment.status === 'completed' ? 'course_completed' : `enrollment_${enrollment.status}`;
-  } else {
-    await sequelize.transaction(async (transaction) => {
-      await Enrollment.findByPk(enrollment.id, { transaction, lock: transaction.LOCK.UPDATE, attributes: ['id'] });
-      const current = await sumIncrements(enrollment.id, transaction);
-      if (current >= rules.cap) {
-        result.reason = 'cap_reached';
-        return;
-      }
-      if (rules.cooldownMinutes > 0) {
-        const recent = await ProgressActivity.findOne({
-          where: {
-            enrollment_id: enrollment.id,
-            activity_type: type,
-            reference_id: referenceId,
-            created_at: { [Op.gte]: new Date(Date.now() - rules.cooldownMinutes * 60 * 1000) }
-          },
-          attributes: ['id'],
-          transaction
-        });
-        if (recent) {
-          result.reason = 'already_counted_recently';
-          return;
-        }
-      }
-      const applied = round2(Math.min(rules.increment, rules.cap - current));
-      const after = round2(current + applied);
-      await ProgressActivity.create(
-        { enrollment_id: enrollment.id, user_id: enrollment.user_id, course_id: enrollment.course_id, activity_type: type, reference_id: referenceId, increment_percent: applied, progress_after: after },
-        { transaction }
-      );
-      result = { counted: true, reason: null, increment_applied: applied };
-      reachedCap = after >= rules.cap;
-    });
+    const reason = enrollment.status === 'completed' ? 'course_completed' : `enrollment_${enrollment.status}`;
+    return { counted: false, reason, increment_applied: 0, progress: await recalculateCourseProgress(enrollment.id) };
+  }
+  const before = Number((await CourseProgress.findOne({ where: { enrollment_id: enrollment.id }, attributes: ['completion_percentage'] }))?.completion_percentage) || 0;
+
+  let counted = false;
+  let reason = type === 'video_play' ? 'watch_to_complete' : null;
+  if (type === 'live_class_join' && referenceId) {
+    const liveClass = await LiveClass.findByPk(referenceId, { attributes: ['id', 'lecture_id', 'course_id'] });
+    const countable = liveClass?.lecture_id ? (await getCountableLectureIds(enrollment.course_id)).includes(Number(liveClass.lecture_id)) : false;
+    if (countable) {
+      counted = await completeLesson(enrollment, liveClass.lecture_id);
+      if (!counted) reason = 'lesson_already_completed';
+    } else reason = 'class_not_in_a_lesson';
   }
 
   const progress = await recalculateCourseProgress(enrollment.id);
-  if (reachedCap && progress.requires_project && progress.status === 'project_unlocked') {
-    const course = await Course.findByPk(enrollment.course_id, { attributes: ['title'] });
-    await notifyUser(enrollment.user_id, {
-      title: 'Final project unlocked',
-      message: `You reached ${rules.cap}% in "${course?.title}". Submit your final project to complete the course and get your certificate.`,
-      type: 'project_unlocked',
-      reference_type: 'course',
-      reference_id: enrollment.course_id
-    });
-  }
-  return { ...result, progress };
+  const after = Number(progress.auto_progress_percentage) || 0;
+  await ProgressActivity.create({
+    enrollment_id: enrollment.id,
+    user_id: enrollment.user_id,
+    course_id: enrollment.course_id,
+    activity_type: type,
+    reference_id: referenceId,
+    increment_percent: round2(Math.max(0, after - before)),
+    progress_after: after
+  });
+  return { counted, reason: counted ? null : reason, increment_applied: round2(Math.max(0, after - before)), progress };
 };
 
 /**
@@ -277,7 +275,7 @@ export const getProgressSummaries = async (enrollments) => {
       attributes: ['id', 'enrollment_id', 'status', 'submitted_at'],
       order: [['submitted_at', 'DESC'], ['id', 'DESC']]
     }),
-    CourseProgress.findAll({ where: { enrollment_id: { [Op.in]: enrollmentIds } }, attributes: ['enrollment_id', 'completion_percentage'] })
+    CourseProgress.findAll({ where: { enrollment_id: { [Op.in]: enrollmentIds } }, attributes: ['enrollment_id', 'completion_percentage', 'completed_lectures', 'total_lectures'] })
   ]);
   const withProject = new Set(projects.map((p) => p.course_id));
   const latest = {};
@@ -285,10 +283,19 @@ export const getProgressSummaries = async (enrollments) => {
     if (!latest[s.enrollment_id]) latest[s.enrollment_id] = s;
   });
   const auto = Object.fromEntries(progressRows.map((p) => [p.enrollment_id, Number(p.completion_percentage)]));
+  const counts = Object.fromEntries(progressRows.map((p) => [p.enrollment_id, p]));
   return Object.fromEntries(
     enrollments.map((e) => [
       e.id,
-      describeProgress({ enrollment: e, autoPct: auto[e.id] ?? 0, rules, requiresProject: withProject.has(e.course_id), latestSubmission: latest[e.id] || null })
+      describeProgress({
+        enrollment: e,
+        autoPct: auto[e.id] ?? 0,
+        rules,
+        requiresProject: withProject.has(e.course_id),
+        latestSubmission: latest[e.id] || null,
+        completedLessons: counts[e.id]?.completed_lectures || 0,
+        totalLessons: counts[e.id]?.total_lectures || 0
+      })
     ])
   );
 };
@@ -297,8 +304,7 @@ export const getProgressSummaries = async (enrollments) => {
  * Records watch position for a lecture (and its recorded video) for resume and
  * curriculum checkmarks. A lecture is ticked once `lecture_completion_threshold`
  * (90%) of it is watched, or when marked complete for non-video lectures.
- * Course % is driven by play / live-class-join activity (recordProgressActivity),
- * not by this watch time.
+ * A lesson completed here raises the course % (completed lessons / all lessons).
  */
 export const recordLectureProgress = async ({ user, enrollment, lecture, watchedSeconds, positionSeconds, markComplete }) => {
   const threshold = await getSetting('lecture_completion_threshold');

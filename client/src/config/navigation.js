@@ -26,7 +26,8 @@ import {
   FileText,
   Settings,
   ShieldCheck,
-  ListChecks
+  ListChecks,
+  FileSpreadsheet
 } from 'lucide-react';
 
 /**
@@ -69,10 +70,11 @@ export const NAVIGATION = {
     { label: 'Live Classes', href: '/admin/live-classes', icon: PlayCircle },
     { section: 'Sales' },
     { label: 'Orders', href: '/admin/orders', icon: Receipt },
+    { label: 'GST invoices', href: '/admin/invoices', icon: FileSpreadsheet },
     { label: 'Store plans', href: '/admin/store-plans', icon: Package },
     { label: 'Master classes', href: '/admin/master-classes', icon: Presentation },
     { label: 'Payments', href: '/admin/payments', icon: CreditCard },
-    { label: 'Coupons', href: '/admin/coupons', icon: TicketPercent, hideInStoreMode: true },
+    { label: 'Coupons', href: '/admin/coupons', icon: TicketPercent },
     { label: 'Tutor Payouts', href: '/admin/payouts', icon: Banknote },
     { section: 'Engagement' },
     { label: 'Community', href: '/admin/community', icon: MessageSquare },

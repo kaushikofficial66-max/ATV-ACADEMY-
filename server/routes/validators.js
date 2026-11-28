@@ -113,6 +113,7 @@ export const v = {
   liveClass: [
     requiredId('course_id'),
     optionalId('section_id'),
+    optionalId('lecture_id'),
     body('title').trim().notEmpty().withMessage('Title is required.').isLength({ max: 255 }),
     body('scheduled_start').isISO8601().withMessage('scheduled_start must be an ISO date-time.'),
     body('scheduled_end').isISO8601().withMessage('scheduled_end must be an ISO date-time.'),
@@ -174,14 +175,25 @@ export const v = {
     money('minimum_order_amount'),
     money('maximum_discount'),
     body('usage_limit').optional({ values: 'null' }).isInt({ min: 1 }),
-    body('status').optional().isIn(['active', 'inactive'])
+    body('status').optional().isIn(['active', 'inactive']),
+    body('course_ids').optional({ values: 'null' }).isArray({ max: 500 }),
+    body('store_plan_ids').optional({ values: 'null' }).isArray({ max: 100 }),
+    body('master_class_ids').optional({ values: 'null' }).isArray({ max: 500 }),
+    body('usage_limit_per_user').optional({ values: 'null' }).isInt({ min: 1 }),
+    body('individual_use').optional().isBoolean()
   ],
   couponUpdate: [
     body('discount_type').optional().isIn(['percentage', 'fixed']),
     body('discount_value').optional().isFloat({ gt: 0 }),
     body('expires_at').optional().isISO8601(),
     body('start_at').optional().isISO8601(),
-    body('status').optional().isIn(['active', 'inactive'])
+    body('usage_limit').optional({ values: 'null' }).isInt({ min: 1 }),
+    body('status').optional().isIn(['active', 'inactive']),
+    body('course_ids').optional({ values: 'null' }).isArray({ max: 500 }),
+    body('store_plan_ids').optional({ values: 'null' }).isArray({ max: 100 }),
+    body('master_class_ids').optional({ values: 'null' }).isArray({ max: 500 }),
+    body('usage_limit_per_user').optional({ values: 'null' }).isInt({ min: 1 }),
+    body('individual_use').optional().isBoolean()
   ],
   couponStatus: [body('status').isIn(['active', 'inactive']).withMessage('status must be active or inactive.')],
   payout: [requiredId('tutor_id'), body('amount').isFloat({ gt: 0 }).withMessage('amount must be greater than 0.'), body('status').optional().isIn(['pending', 'processing', 'paid', 'failed', 'cancelled'])],

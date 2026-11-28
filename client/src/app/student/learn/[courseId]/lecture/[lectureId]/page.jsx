@@ -92,7 +92,7 @@ export default function LecturePage({ params }) {
           <>
             <p className="mb-3 text-sm text-slate-600">
               <span className="font-semibold text-slate-900">Lecture:</span> {lecture.data.lecture.title}
-              {lecture.data.lecture.lecture_type === 'live_class' && <LiveBadge status={lecture.data.lecture.live_class?.status} className="ml-2 align-middle" />}
+              {(lecture.data.lecture.lecture_type === 'live_class' || lecture.data.lecture.live_class) && <LiveBadge status={lecture.data.lecture.live_class?.status} className="ml-2 align-middle" />}
             </p>
 
             {lecture.data.video ? (
@@ -107,7 +107,7 @@ export default function LecturePage({ params }) {
                   onEnded={() => lecture.data.is_enrolled && saveProgress(true)}
                 />
               </div>
-            ) : lecture.data.lecture.lecture_type === 'live_class' ? (
+            ) : lecture.data.lecture.lecture_type === 'live_class' || lecture.data.lecture.live_class ? (
               <LiveLecturePanel liveClass={lecture.data.lecture.live_class} />
             ) : (
               <div className="flex aspect-video items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-sm text-slate-500">

@@ -49,10 +49,11 @@ export const getOrCreateActiveCart = async (userId, transaction = null) => {
 };
 
 /**
- * Validates a coupon for a subtotal and returns { coupon, discount }.
- * Throws 4xx with a user-facing reason when the coupon cannot be used.
+ * Validates a coupon for a subtotal and returns { coupon, discount, eligibleCourseIds }.
+ * `courseIds` (the courses being bought) is needed for coupons limited to some courses: the discount is then
+ * worked out on those courses only (`eligibleSubtotal`). Throws 4xx with a user-facing reason when it cannot be used.
  */
-export const validateCoupon = async (code, subtotal, { transaction = null, lock = false } = {}) => {
+export const validateCoupon = async (code, subtotal, { transaction = null, lock = false, items = null } = {}) => {
   if (!code) return { coupon: null, discount: 0 };
   const coupon = await Coupon.findOne({
     where: { code: String(code).trim().toUpperCase() },
@@ -66,35 +67,47 @@ export const validateCoupon = async (code, subtotal, { transaction = null, lock 
   if (coupon.usage_limit !== null && coupon.usage_count >= coupon.usage_limit) {
     throw ApiError.badRequest('This coupon has reached its usage limit.');
   }
+  const limitedTo = (coupon.course_ids || []).map(Number);
+  let base = Number(subtotal);
+  let eligibleCourseIds = null;
+  if (limitedTo.length && items) {
+    const eligible = items.filter((i) => limitedTo.includes(Number(i.course_id)));
+    if (!eligible.length) throw ApiError.badRequest('This coupon is not valid for these courses.');
+    eligibleCourseIds = eligible.map((i) => Number(i.course_id));
+    base = toMoney(eligible.reduce((sum, i) => sum + Number(i.price), 0));
+  }
   if (coupon.minimum_order_amount !== null && Number(subtotal) < Number(coupon.minimum_order_amount)) {
     throw ApiError.badRequest(`A minimum order of ₹${Number(coupon.minimum_order_amount).toFixed(2)} is required for this coupon.`);
   }
 
   let discount =
     coupon.discount_type === 'percentage'
-      ? (Number(subtotal) * Number(coupon.discount_value)) / 100
+      ? (base * Number(coupon.discount_value)) / 100
       : Number(coupon.discount_value);
   if (coupon.maximum_discount !== null && discount > Number(coupon.maximum_discount)) discount = Number(coupon.maximum_discount);
-  discount = toMoney(Math.min(discount, Number(subtotal)));
-  return { coupon, discount };
+  discount = toMoney(Math.min(discount, base));
+  return { coupon, discount, eligibleCourseIds };
 };
 
 /** Computes totals for a list of courses (+ optional coupon). */
 export const priceCourses = async (courses, couponCode = null, options = {}) => {
   const items = courses.map((course) => ({ course, price: toMoney(effectivePrice(course)) }));
   const subtotal = toMoney(items.reduce((sum, i) => sum + i.price, 0));
-  const { coupon, discount } = await validateCoupon(couponCode, subtotal, options);
+  const { coupon, discount, eligibleCourseIds } = await validateCoupon(couponCode, subtotal, { ...options, items: items.map((i) => ({ course_id: i.course.id, price: i.price })) });
   const taxPercent = Number(await getSetting('tax_percent')) || 0;
   const taxable = Math.max(0, subtotal - discount);
   const tax = toMoney((taxable * taxPercent) / 100);
   const total = toMoney(taxable + tax);
 
-  // Distribute the order discount across items proportionally to their price.
+  // Distribute the discount across the items it applies to, proportionally to their price.
+  const applies = (item) => !eligibleCourseIds || eligibleCourseIds.includes(Number(item.course.id));
+  const base = toMoney(items.filter(applies).reduce((sum, i) => sum + i.price, 0));
+  const lastIdx = items.map(applies).lastIndexOf(true);
   let remaining = discount;
   const pricedItems = items.map((item, idx) => {
     let share = 0;
-    if (discount > 0 && subtotal > 0) {
-      share = idx === items.length - 1 ? remaining : toMoney((item.price / subtotal) * discount);
+    if (discount > 0 && base > 0 && applies(item)) {
+      share = idx === lastIdx ? remaining : toMoney((item.price / base) * discount);
       remaining = toMoney(remaining - share);
     }
     return { ...item, discount: share, final: toMoney(item.price - share) };

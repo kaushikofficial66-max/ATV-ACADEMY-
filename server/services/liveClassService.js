@@ -38,6 +38,22 @@ export const assertClassSection = async (courseId, sectionId) => {
 };
 
 /**
+ * An existing lesson of the course (e.g. "Class 5 - Masking" from the curriculum) that the class is held for.
+ * The class and later its recording are attached to that lesson instead of a new one. A lesson can have only
+ * one upcoming class at a time.
+ */
+export const assertClassLesson = async (courseId, lectureId, { exceptLiveClassId = null } = {}) => {
+  const lecture = await Lecture.findByPk(lectureId, { include: [{ model: CourseSection, as: 'section', attributes: ['id', 'course_id'] }] });
+  if (!lecture || Number(lecture.section?.course_id) !== Number(courseId)) throw ApiError.badRequest('lecture_id must be a lesson of this course.');
+  const busy = await LiveClass.findOne({
+    where: { lecture_id: lecture.id, status: { [Op.in]: ['scheduled', 'live'] }, ...(exceptLiveClassId && { id: { [Op.ne]: exceptLiveClassId } }) },
+    attributes: ['id', 'title']
+  });
+  if (busy) throw ApiError.conflict(`The lesson "${lecture.title}" already has an upcoming live class ("${busy.title}").`);
+  return lecture;
+};
+
+/**
  * Creates the "live class" lecture students see in the module list (with a LIVE badge) and links it
  * to the class. The recording is attached to this same lecture later. Returns the lecture.
  */
@@ -68,6 +84,10 @@ export const syncClassLecture = async (liveClass) => {
 /** Cancelled / deleted class: remove its lecture unless a recording is already attached to it. */
 export const removeClassLectureIfEmpty = async (liveClass) => {
   if (!liveClass.lecture_id) return;
+  // A curriculum lesson the class was scheduled for is never deleted; the link stays so a rescheduled class
+  // goes back into it (students do not see cancelled classes).
+  const lecture = await Lecture.findByPk(liveClass.lecture_id, { attributes: ['id', 'lecture_type'] });
+  if (lecture && lecture.lecture_type !== 'live_class') return;
   const hasVideo = await RecordedVideo.findOne({ where: { lecture_id: liveClass.lecture_id }, attributes: ['id'] });
   if (!hasVideo) {
     await Lecture.destroy({ where: { id: liveClass.lecture_id, lecture_type: 'live_class' } });

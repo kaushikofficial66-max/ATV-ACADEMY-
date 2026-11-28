@@ -1,8 +1,8 @@
 'use client';
 
-import { forwardRef } from 'react';
+import { forwardRef, useState } from 'react';
 import Link from 'next/link';
-import { LoaderCircle } from 'lucide-react';
+import { Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { cn, initials, assetUrl, humanize } from '@/lib/utils';
 import { STATUS_TONE } from '@/config/constants';
 
@@ -49,8 +49,29 @@ export const Button = forwardRef(function Button(
 const fieldBase =
   'w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-xs transition-[border-color,box-shadow] placeholder:text-slate-400 hover:border-slate-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15 disabled:bg-slate-100';
 
-export const Input = forwardRef(function Input({ className, invalid, ...props }, ref) {
-  return <input ref={ref} className={cn(fieldBase, 'h-10', invalid && 'border-red-500', className)} {...props} />;
+export const Input = forwardRef(function Input({ className, invalid, type, ...props }, ref) {
+  const [shown, setShown] = useState(false);
+  if (type !== 'password') {
+    return <input ref={ref} type={type} className={cn(fieldBase, 'h-10', invalid && 'border-red-500', className)} {...props} />;
+  }
+  // Password / secret fields get an eye button to show or hide what is typed.
+  const Icon = shown ? EyeOff : Eye;
+  return (
+    <div className="relative">
+      <input ref={ref} type={shown ? 'text' : 'password'} className={cn(fieldBase, 'h-10 pr-10', invalid && 'border-red-500', className)} {...props} />
+      <button
+        type="button"
+        onClick={() => setShown((s) => !s)}
+        disabled={props.disabled}
+        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-slate-400 hover:text-slate-700 focus-visible:text-brand-700 focus-visible:outline-none disabled:pointer-events-none"
+        aria-label={shown ? 'Hide' : 'Show'}
+        aria-pressed={shown}
+        title={shown ? 'Hide' : 'Show'}
+      >
+        <Icon className="size-4" aria-hidden />
+      </button>
+    </div>
+  );
 });
 
 export const Textarea = forwardRef(function Textarea({ className, invalid, rows = 4, ...props }, ref) {
@@ -226,11 +247,11 @@ export function Pagination({ meta, onPageChange }) {
 export function PageHeader({ title, description, actions }) {
   return (
     <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
-      <div>
+      <div className="min-w-0 flex-1">
         <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
-        {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
+        {description && <p className="mt-1 max-w-3xl text-sm text-slate-500">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap gap-2 whitespace-nowrap">{actions}</div>}
     </div>
   );
 }

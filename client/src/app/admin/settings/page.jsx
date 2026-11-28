@@ -34,6 +34,8 @@ const HINTS = {
   whatsapp_template_class_day_before: 'Variables: {{1}} first name, {{2}} class title, {{3}} date and time.',
   whatsapp_template_class_starting: 'Variables: {{1}} first name, {{2}} class title, {{3}} date and time, {{4}} join link.',
   whatsapp_template_class_rescheduled: 'Variables: {{1}} first name, {{2}} class title, {{3}} new date and time.',
+  live_class_notify_scheduled: 'Email (and WhatsApp) the class details to every student enrolled in the course as soon as a live class is scheduled.',
+  whatsapp_template_class_scheduled: 'Sent when a live class is scheduled. Variables: {{1}} first name, {{2}} class title, {{3}} date and time.',
   whatsapp_template_class_cancelled: 'Variables: {{1}} first name, {{2}} class title, {{3}} date and time.',
   messaging_rate_per_minute: 'Email + WhatsApp messages sent per minute. Keep it within your email provider’s limits.'
 };

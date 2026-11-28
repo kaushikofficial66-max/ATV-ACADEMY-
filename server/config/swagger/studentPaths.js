@@ -315,11 +315,10 @@ This does **not** change course %: course progress grows only through POST /stud
   '/student/lectures/{lectureId}/play': {
     post: {
       tags: ['5. Student - Dashboard & Learning'],
-      summary: 'Record Video Play (adds course progress)',
-      description: `**90% completion rule - phase 1.** Call when the student presses play on the lecture's recorded video.
-Each counted play adds the fixed increment (\`progress_increment_percent\`, default 10%) to the course progress, up to **90%** - never higher.
-Repeated plays of the same video within \`progress_activity_cooldown_minutes\` (default 10) count once (\`reason: already_counted_recently\`).
-At 90% the final project unlocks (\`progress.status = project_unlocked\`).`,
+      summary: 'Record Video Play',
+      description: `Call when the student presses play on the lecture's recorded video. The play is logged; it adds no progress by itself (\`reason: watch_to_complete\`).
+Course progress = completed lessons / all lessons x **90%**. A lesson completes once 90% of its video is watched (\`POST /student/lectures/{id}/progress\`), or when the student joins the live class held for it.
+At 90% the final project unlocks (\`progress.status = project_unlocked\`); its approval takes the course to 100%.`,
       security: [{ bearerAuth: [] }, { cookieAuth: [] }],
       parameters: [{ name: 'lectureId', in: 'path', required: true, schema: { type: 'integer' } }],
       responses: {

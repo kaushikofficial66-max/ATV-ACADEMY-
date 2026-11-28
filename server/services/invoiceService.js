@@ -142,7 +142,7 @@ export const fetchLogo = async (url) => {
   }
 };
 
-const loadSeller = async () => ({
+export const loadSeller = async () => ({
   name: (await getSetting('invoice_company_name')) || 'Antariksh TV',
   address: (await getSetting('invoice_company_address')) || '',
   gstin: String((await getSetting('invoice_gstin')) || '').trim().toUpperCase(),
@@ -179,7 +179,7 @@ const assignInvoiceNumber = async (order, prefix, issuedAt) => {
 };
 
 /** Everything the PDF and the email need. */
-const buildInvoiceData = async (order, seller) => {
+export const buildInvoiceData = async (order, seller) => {
   const items = await OrderItem.findAll({ where: { order_id: order.id }, order: [['id', 'ASC']] });
   const user = await User.findByPk(order.user_id, { attributes: ['first_name', 'last_name', 'email', 'phone'] });
   const buyerStateCode = normalizeStateCode(order.billing_state_code);
@@ -190,11 +190,11 @@ const buildInvoiceData = async (order, seller) => {
   const plan = planIds.length === 1 && items.every((i) => i.store_plan_id === planIds[0]) ? await StorePlan.findByPk(planIds[0], { attributes: ['name'] }) : null;
   const lines = plan
     ? [{
-        title: `${plan.name}${items.length > 1 ? `
+      title: `${plan.name}${items.length > 1 ? `
 Includes: ${items.map((i) => i.course_title).join(', ')}` : ''}`,
-        short: plan.name,
-        ...splitGst(round2(items.reduce((sum, i) => sum + Number(i.final_amount), 0)), seller.rate, intraState)
-      }]
+      short: plan.name,
+      ...splitGst(round2(items.reduce((sum, i) => sum + Number(i.final_amount), 0)), seller.rate, intraState)
+    }]
     : items.map((item) => ({ title: item.course_title, ...splitGst(Number(item.final_amount), seller.rate, intraState) }));
   const sum = (key) => round2(lines.reduce((s, l) => s + l[key], 0));
   return {
@@ -318,6 +318,17 @@ export const renderInvoicePdf = (order, data) =>
     if (seller.email || seller.phone) doc.text(`Support: ${[seller.email, seller.phone].filter(Boolean).join(' | ')}`, left, 747, { width, align: 'center' });
     doc.end();
   });
+
+/** The PDF of an invoice that was already issued (same layout as the emailed one). Pass `seller` / `logo` when rendering many. */
+export const invoicePdfForOrder = async (order, { seller, logo } = {}) => {
+  if (!order?.invoice_number) return null;
+  const s = seller || (await loadSeller());
+  const data = await buildInvoiceData(order, s);
+  data.logo = logo !== undefined ? logo : await fetchLogo(s.logoUrl);
+  return renderInvoicePdf(order, data);
+};
+
+export const invoiceFileName = (order) => `Invoice-${String(order.invoice_number).replace(/\//g, '-')}.pdf`;
 
 const inFlight = new Set();
 

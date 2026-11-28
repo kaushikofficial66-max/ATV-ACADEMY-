@@ -453,15 +453,21 @@ test('Vimeo: link an existing video by URL; deletes only remove videos the LMS u
 test('R2: project submissions and report exports are stored privately', async () => {
   const project = await request(app).post(`/api/v1/admin/courses/${state.courseId}/projects`).set(auth(state.admin)).send({ title: 'Final', instructions: 'Build it' });
   assert.equal(project.status, 201);
-  // Reach the 90% cap: one counted play at a 90% increment (a Vimeo video that is ready).
-  await request(app).put('/api/v1/admin/settings/general').set(auth(state.admin)).send({ progress_increment_percent: '90' }).expect(200);
-  const play = await request(app).post(`/api/v1/student/videos/${state.bonus.id}/play`).set(auth(state.student));
+  // Reach the 90% cap: a student who enrolled after the project was added completes every published lesson.
+  const reg = await request(app).post('/api/v1/auth/register').send({ first_name: 'Pia', email: 'pia@test.local', password: 'Student123' });
+  const pia = { token: reg.body.data.token, id: reg.body.data.user.id };
+  await request(app).post(`/api/v1/admin/students/${pia.id}/enrollments`).set(auth(state.admin)).send({ course_id: state.courseId }).expect(201);
+  const { Lecture, CourseSection, LectureProgress, Enrollment } = models;
+  const enr = await Enrollment.findOne({ where: { user_id: pia.id, course_id: state.courseId } });
+  const lessons = await Lecture.findAll({ where: { status: 'published' }, include: [{ model: CourseSection, as: 'section', attributes: [], where: { course_id: state.courseId, status: 'active' } }] });
+  for (const l of lessons) await LectureProgress.upsert({ user_id: pia.id, enrollment_id: enr.id, lecture_id: l.id, completed: true, completion_percentage: 100, completed_at: new Date() });
+  const play = await request(app).post(`/api/v1/student/videos/${state.bonus.id}/play`).set(auth(pia.token));
   assert.equal(play.status, 200, play.body.message);
   assert.equal(play.body.data.progress.completion_percentage, 90);
   assert.equal(play.body.data.progress.status, 'project_unlocked');
   const submit = await request(app)
     .post(`/api/v1/student/projects/${project.body.data.project.id}/submit`)
-    .set(auth(state.student))
+    .set(auth(pia.token))
     .attach('project_file', Buffer.from('ZIPDATA'), { filename: 'project.zip', contentType: 'application/zip' });
   assert.equal(submit.status, 201, submit.body.message);
   const row = await models.ProjectSubmission.findByPk(submit.body.data.submission.id);
