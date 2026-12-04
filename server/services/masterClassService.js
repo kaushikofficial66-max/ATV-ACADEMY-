@@ -10,6 +10,7 @@ import { isWooCommerceEnabled, isApiConfigured, findProductBySku, createProduct,
 import crypto from 'crypto';
 import axios from 'axios';
 import { getSetting } from './settingsService.js';
+import { issueAndSendMasterClassInvoice, stateName } from './invoiceService.js';
 
 /**
  * Master classes: admin-managed paid live events. The LMS owns the content and price and
@@ -358,6 +359,13 @@ export const syncMasterClassLines = async (wcOrder, isPaid) => {
   const byProduct = new Map(classes.map((c) => [Number(c.woocommerce_product_id), c]));
   const externalId = String(wcOrder.id);
   const name = [wcOrder.firstName, wcOrder.lastName].filter(Boolean).join(' ') || null;
+  // Order number + billing place for the GST invoice (only overwritten when the order carries them)
+  const billing = {
+    ...(wcOrder.number && { order_number: clip(wcOrder.number, 100) }),
+    ...(wcOrder.billingStateCode && { billing_state_code: wcOrder.billingStateCode, billing_state: stateName(wcOrder.billingStateCode) }),
+    ...(wcOrder.billingCity && { billing_city: wcOrder.billingCity }),
+    ...(wcOrder.billingPostcode && { billing_postcode: wcOrder.billingPostcode })
+  };
 
   for (const line of wcOrder.lineItems) {
     const mc = byProduct.get(line.productId) || byProduct.get(line.variationId);
@@ -387,7 +395,8 @@ export const syncMasterClassLines = async (wcOrder, isPaid) => {
             phone: wcOrder.phone,
             external_order_id: externalId,
             amount_paid: line.total,
-            status: 'registered'
+            status: 'registered',
+            ...billing
           });
           created = true;
         } catch (error) {
@@ -404,9 +413,14 @@ export const syncMasterClassLines = async (wcOrder, isPaid) => {
           });
         }
       } else if (registration.status !== 'registered') {
-        await registration.update({ status: 'registered', external_order_id: externalId, amount_paid: line.total }); // order re-opened
+        await registration.update({ status: 'registered', external_order_id: externalId, amount_paid: line.total, ...billing }); // order re-opened
+      } else if (!registration.invoice_number && registration.external_order_id === externalId) {
+        await registration.update(billing); // same order synced again: keep the billing place current until invoiced
       }
       if (registration && !registration.confirmation_sent_at) await sendConfirmation(mc, registration);
+      // GST invoice by email, once per seat. Seats booked before invoices existed are not invoiced on a re-sync;
+      // a seat whose invoice was numbered but not sent (mail problem) is retried on the next sync of the order.
+      if (registration && (created || (registration.invoice_number && !registration.invoice_sent_at))) await issueAndSendMasterClassInvoice(registration.id);
       if (registration) result.registrations.push(registration.id);
       if (created) console.log(`${LOG} master_class=${mc.id} registered ${wcOrder.email} order=${externalId}`);
     } else if (REVERSED_STATUS[wcOrder.status]) {

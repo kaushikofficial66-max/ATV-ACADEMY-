@@ -5,6 +5,7 @@ import { getSetting } from '../services/settingsService.js';
 import { verifyWebhook, parseWebhook, recordingFromWebhook } from '../services/webinarGgService.js';
 import { applyWhatsAppStatus, applyWhatsAppReply } from '../services/messagingService.js';
 import { notifyUsers, getCourseStudentIds } from '../services/notificationService.js';
+import { startRecordingUploadsNow } from '../services/liveClassRecordingService.js';
 
 /** Raw request body (mounted with express.raw in index.js). */
 const rawOf = (req) => (Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {})));
@@ -58,6 +59,8 @@ export const webinarGgWebhook = async (req, res) => {
       }
     }
   }
+  // Copy to Vimeo right away (not at the next 5-minute run).
+  if (result.some((r) => r.action === 'recording_queued')) startRecordingUploadsNow();
   console.log(`[webinar.gg] ${event || 'event'} webinar=${webinarId}: ${JSON.stringify(result)}`);
   return res.status(200).json({ success: true, result });
 };

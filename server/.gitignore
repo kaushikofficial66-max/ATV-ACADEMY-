@@ -41,3 +41,6 @@ desktop.ini
 .idea/
 *.swp
 *.swo
+
+# Full database exports (contain customer data) - never commit
+database/api_anta1_lms_db*.sql

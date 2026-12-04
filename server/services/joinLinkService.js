@@ -3,8 +3,8 @@ import { getSetting } from './settingsService.js';
 
 /**
  * Personal join links put in emails / WhatsApp messages:
- *   https://<api>/api/v1/join/m<registrationId>-<signature>          master class seat
- *   https://<api>/api/v1/join/l<classId>u<userId>-<signature>        live class of a course
+ *   https://<site>/join/m<registrationId>-<signature>   master class seat (the site forwards to /api/v1/join/...)
+ *   https://<site>/join/l<classId>u<userId>-<signature> live class of a course
  * The signature (HMAC of the id with JWT_SECRET) makes the link impossible to guess or to change into someone
  * else's. Opening it (controllers/joinController.js) checks the seat / enrollment, then sends the person to
  * Zoom, webinar.gg (a fresh personal token) or the pasted link. A forwarded link only works for the seat owner's
@@ -44,18 +44,31 @@ export const parseJoinToken = (token) => {
   return m[2] ? { kind: 'master_class', registrationId: Number(m[2]) } : { kind: 'live_class', classId: Number(m[3]), userId: Number(m[4]) };
 };
 
-/** Full join link for a master class seat ('' when API_URL is not set). */
+const frontendBase = async () => {
+  const front = String((await getSetting('frontend_url')) || '').trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(front) ? front : '';
+};
+
+/**
+ * Where join links point: the learners' site (FRONTEND_URL, e.g. https://academy.antarikshtv.com/join/...), which
+ * forwards /join/* to this API (client/next.config.mjs). Without FRONTEND_URL: the API itself (API_URL).
+ */
+const joinBase = async () => {
+  const front = await frontendBase();
+  if (front) return front;
+  return apiBase();
+};
+
+/** Full join link for a master class seat ('' when neither FRONTEND_URL nor API_URL is set). */
 export const masterClassJoinLink = async (registrationId) => {
-  const base = await apiBase();
+  const base = await joinBase();
   return base ? `${base}/join/${masterClassToken(registrationId)}` : '';
 };
 
-/** Full join link of a live class for one student. Falls back to the student's Live Classes page. */
+/** Full join link of a live class for one student ('' when neither FRONTEND_URL nor API_URL is set). */
 export const liveClassJoinLink = async (classId, userId) => {
-  const base = await apiBase();
-  if (base) return `${base}/join/${liveClassToken(classId, userId)}`;
-  const front = String((await getSetting('frontend_url')) || '').replace(/\/+$/, '');
-  return front ? `${front}/student/live-classes` : '';
+  const base = await joinBase();
+  return base ? `${base}/join/${liveClassToken(classId, userId)}` : '';
 };
 
 export const unsubscribeToken = (email) => {

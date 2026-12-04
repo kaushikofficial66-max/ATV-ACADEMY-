@@ -35,6 +35,13 @@ const presets = () => {
   ];
 };
 
+/** Course and master class invoices have their own number series (ATV/2627/… and ATV/MC/2627/…). */
+const TYPES = [
+  { key: 'all', label: 'All invoices', file: '' },
+  { key: 'course', label: 'Courses', file: '_courses' },
+  { key: 'master_class', label: 'Master classes', file: '_master-classes' }
+];
+
 /** Error responses of a blob download arrive as a Blob: read the JSON message out of it. */
 const downloadError = async (error) => {
   const data = error?.response?.data;
@@ -71,12 +78,14 @@ export default function AdminInvoicesPage() {
   const options = presets();
   const [preset, setPreset] = useState('last-month');
   const [[from, to], setRange] = useState(options[0].range);
+  const [type, setType] = useState('all');
   const [busy, setBusy] = useState('');
   const valid = Boolean(from && to && from <= to);
+  const typeInfo = TYPES.find((t) => t.key === type) || TYPES[0];
 
   const query = useQuery({
-    queryKey: ['admin', 'invoices', from, to],
-    queryFn: () => get(EP.admin.invoiceSummary, { from, to }),
+    queryKey: ['admin', 'invoices', from, to, type],
+    queryFn: () => get(EP.admin.invoiceSummary, { from, to, type }),
     enabled: valid,
     placeholderData: keepPreviousData
   });
@@ -84,8 +93,9 @@ export default function AdminInvoicesPage() {
   const download = async (format) => {
     setBusy(format);
     try {
-      const qs = new URLSearchParams({ from, to, format }).toString();
-      await downloadFile(`${EP.admin.invoiceExport}?${qs}`, format === 'csv' ? `invoice-register_${from}_to_${to}.csv` : `GST-invoices_${from}_to_${to}.zip`);
+      const qs = new URLSearchParams({ from, to, format, type }).toString();
+      const stem = `${from}_to_${to}${typeInfo.file}`;
+      await downloadFile(`${EP.admin.invoiceExport}?${qs}`, format === 'csv' ? `invoice-register_${stem}.csv` : `GST-invoices_${stem}.zip`);
     } catch (error) {
       toast.error(await downloadError(error));
     } finally {
@@ -98,6 +108,22 @@ export default function AdminInvoicesPage() {
       <PageHeader title="GST invoices" description="Download the invoices issued in a period, with the sheets you or your accountant need to file GSTR-1 and GSTR-3B." />
 
       <Card className="mb-5 p-4 sm:p-5">
+        <div className="mb-4 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1" role="group" aria-label="Invoices to show">
+          {TYPES.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              aria-pressed={type === t.key}
+              onClick={() => setType(t.key)}
+              className={cn(
+                'rounded-md px-3 py-1.5 text-sm font-medium transition',
+                type === t.key ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
         <div className="mb-4 flex flex-wrap gap-2">
           {options.map((o) => (
             <button
@@ -128,12 +154,15 @@ export default function AdminInvoicesPage() {
               <FileSpreadsheet className="size-4" aria-hidden /> Register (CSV)
             </Button>
             <Button disabled={!valid || !!busy || !query.data?.data?.totals?.count} loading={busy === 'zip'} onClick={() => download('zip')}>
-              <Download className="size-4" aria-hidden /> All invoices + GST sheets (ZIP)
+              <Download className="size-4" aria-hidden /> {type === 'all' ? 'All invoices' : typeInfo.label} + GST sheets (ZIP)
             </Button>
           </div>
         </div>
         {!valid && from && to && <p className="mt-2 text-sm text-red-600">The start date must be on or before the end date.</p>}
-        <p className="mt-3 text-xs text-slate-500">Dates are invoice dates in India time, both days included.</p>
+        <p className="mt-3 text-xs text-slate-500">
+          Dates are invoice dates in India time, both days included.
+          {type !== 'all' && ' Showing ' + typeInfo.label.toLowerCase() + ' only: to file GSTR-1 / GSTR-3B, use "All invoices", which has every sale.'}
+        </p>
       </Card>
 
       {valid && (
@@ -212,6 +241,7 @@ export default function AdminInvoicesPage() {
                     {!s.series.length && <p className="text-slate-500">No invoices in these dates.</p>}
                     {s.series.map((x) => (
                       <div key={x.series} className="rounded-lg border border-slate-100 p-3">
+                        {x.invoice_for && <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{x.invoice_for === 'Master class' ? 'Master classes' : 'Courses'}</p>}
                         <p className="font-mono text-xs">{x.from} → {x.to}</p>
                         <p className="mt-1 text-slate-600">{x.total} issued{x.cancelled ? `, ${x.cancelled} cancelled` : ''}</p>
                         {x.gaps.length > 0 && (

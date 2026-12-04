@@ -223,7 +223,7 @@ function Registrations({ id }) {
 }
 
 const EVENTS = [
-  ['mc_confirmed', 'Seat confirmation (with join link)'],
+  ['mc_confirmed', 'Seat confirmation'],
   ['mc_day_before', '1-day reminder'],
   ['mc_starting', 'Starting soon (with join link)']
 ];

@@ -30,7 +30,7 @@ const HINTS = {
   whatsapp_app_secret: 'Meta app > App settings > Basic > App secret. Needed for delivery reports and STOP replies.',
   live_class_remind_minutes: 'How many minutes before a course live class the "starting soon" message with the join link goes out.',
   whatsapp_template_language: 'Language code of your templates, e.g. en or en_US or hi.',
-  whatsapp_template_mc_confirmed: 'Approved template name. Body variables: {{1}} first name, {{2}} class title, {{3}} date and time, {{4}} join link.',
+  whatsapp_template_mc_confirmed: 'Approved template name. Body variables: {{1}} first name, {{2}} class title, {{3}} date and time, {{4}} when the join link comes (e.g. "sent 1 day before and 15 minutes before the class").',
   whatsapp_template_class_day_before: 'Variables: {{1}} first name, {{2}} class title, {{3}} date and time.',
   whatsapp_template_class_starting: 'Variables: {{1}} first name, {{2}} class title, {{3}} date and time, {{4}} join link.',
   whatsapp_template_class_rescheduled: 'Variables: {{1}} first name, {{2}} class title, {{3}} new date and time.',

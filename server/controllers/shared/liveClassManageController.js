@@ -10,6 +10,7 @@ import { platformStatus, resolveChoice, createRoom, updateRoom, deleteRoom, host
 import { queueLiveClassEvent } from '../../services/messagingService.js';
 import { notifyUsers, getCourseStudentIds } from '../../services/notificationService.js';
 import { getSetting } from '../../services/settingsService.js';
+import { startRecordingUploadsNow } from '../../services/liveClassRecordingService.js';
 import { markAbsentees, assertClassSection, assertClassLesson, createClassLecture, syncClassLecture, removeClassLectureIfEmpty } from '../../services/liveClassService.js';
 
 const INCLUDES = [
@@ -350,7 +351,9 @@ export const setRecordingUrl = async (req, res) => {
     recording_error: null,
     recording_checked_at: null
   });
-  return successResponse(res, { message: 'Recording link saved. It will be copied to Vimeo within a few minutes after the class has ended.', data: { live_class: liveClass } });
+  // Ended classes are copied right away; a class still to come is picked up once it ends.
+  startRecordingUploadsNow();
+  return successResponse(res, { message: 'Recording link saved. It is being copied to Vimeo now (or as soon as the class ends) and will appear in the course when Vimeo has processed it.', data: { live_class: liveClass } });
 };
 
 /** GET /live-classes/:classId/attendance */

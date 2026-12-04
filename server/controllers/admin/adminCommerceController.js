@@ -23,7 +23,7 @@ import { notifyUser } from '../../services/notificationService.js';
 import { getTutorEarnings } from '../../services/earningsService.js';
 import { syncOrderById, reconcileRecentOrders } from '../../services/woocommerceSyncService.js';
 import { ensureProductForCourse, syncCoursesFromStore } from '../../services/woocommerceProductService.js';
-import { parseRange, invoiceSummary as gstInvoiceSummary, buildInvoiceExport } from '../../services/gstReportService.js';
+import { parseRange, parseInvoiceType, invoiceSummary as gstInvoiceSummary, buildInvoiceExport } from '../../services/gstReportService.js';
 import { invoicePdfForOrder, invoiceFileName } from '../../services/invoiceService.js';
 import { syncCouponToStore, deleteCouponFromStore, idList } from '../../services/couponStoreService.js';
 import { isWooCommerceEnabled } from '../../services/woocommerceService.js';
@@ -534,17 +534,17 @@ const sendFile = (res, { fileName, contentType, body }) => {
   return res.send(body);
 };
 
-/** GET /admin/invoices/summary?from=YYYY-MM-DD&to=YYYY-MM-DD - totals, series, gaps and paid orders without an invoice. */
+/** GET /admin/invoices/summary?from=YYYY-MM-DD&to=YYYY-MM-DD&type=all|course|master_class - totals, series, gaps and paid orders without an invoice. */
 export const invoiceSummary = async (req, res) => {
   const range = parseRange(req.query.from, req.query.to);
-  return successResponse(res, { data: await gstInvoiceSummary(range) });
+  return successResponse(res, { data: await gstInvoiceSummary(range, parseInvoiceType(req.query.type)) });
 };
 
-/** GET /admin/invoices/export?from=&to=&format=zip|csv - ZIP of every invoice PDF + GSTR-1 sheets, or the register CSV. */
+/** GET /admin/invoices/export?from=&to=&format=zip|csv&type=all|course|master_class - ZIP of every invoice PDF + GSTR-1 sheets, or the register CSV. */
 export const exportInvoices = async (req, res) => {
   const range = parseRange(req.query.from, req.query.to);
   const format = req.query.format === 'csv' ? 'csv' : 'zip';
-  return sendFile(res, await buildInvoiceExport(range, format));
+  return sendFile(res, await buildInvoiceExport(range, format, parseInvoiceType(req.query.type)));
 };
 
 /** GET /admin/orders/:orderId/invoice - the invoice PDF of one order. */

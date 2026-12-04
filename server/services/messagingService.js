@@ -30,7 +30,7 @@ import { masterClassJoinLink, liveClassJoinLink, unsubscribeLink } from './joinL
  *  Admin messages (kind = broadcast)  Admin > Communications: a course / store plan / master class / all
  *    students -> everybody or selected people, email and/or WhatsApp, now or at a set time.
  *  Automatic messages (kind = automatic)
- *    mc_confirmed         right after a master class seat is paid (with the personal join link)
+ *    mc_confirmed         right after a master class seat is paid (join link only if no reminder will carry it)
  *    mc_day_before        24 hours before a master class          (per class: remind_day_before)
  *    mc_starting          N minutes before, with the join link    (per class: remind_before_start / remind_minutes)
  *    mc_rescheduled / mc_cancelled
@@ -106,14 +106,36 @@ export const automaticText = (event, c) => {
   const link = c.link || '';
   const sign = '\n\nSee you there!\nAntariksh TV Academy';
   switch (event) {
-    case 'mc_confirmed':
+    case 'mc_confirmed': {
+      // No join link here: it comes with the reminders (1 day before / N minutes before). Only when both reminders
+      // are switched off for this class (or the day-before one is skipped and the other is off) is it sent now,
+      // otherwise the buyer would never get it.
+      const when = [c.remind_day_before && '1 day before', c.remind_before_start && `${c.minutes || 15} minutes before`].filter(Boolean);
+      const linkNote = when.length
+        ? `You will get your joining link ${when.join(' and again ')} the class starts.`
+        : link
+          ? `Your personal join link: ${link}\n(It opens the class when it starts. Please don't share it: it is only for you.)`
+          : 'We will send your joining link before the class starts.';
+      const sendLinkNow = !when.length && Boolean(link);
       return {
         subject: `You're in: ${c.title}`,
-        text: `${hi}\n\nThank you! Your seat for ${what} is confirmed.\n\nWhen: ${c.when}\n${link ? `Your personal join link: ${link}\n(It opens the class when it starts. Please don't share it.)` : 'We will send your joining link before the class starts.'}${sign}`,
-        buttonUrl: link,
+        text: [
+          `${hi}\n\nThank you! Your seat for ${what} is confirmed.\n`,
+          'Master class details',
+          `Class: ${c.title}`,
+          `When: ${c.when}`,
+          c.duration && `Duration: about ${c.duration}`,
+          'Where: online, live (join from your phone or computer)',
+          c.description && `\n${c.description}`,
+          `\n${linkNote}`,
+          c.paid ? 'Your GST invoice is in a separate email.' : ''
+        ].filter(Boolean).join('\n') + sign,
+        buttonUrl: sendLinkNow ? link : '',
         buttonLabel: 'Your join link',
-        params: [c.first_name, c.title, c.when, link || 'will be sent before the class']
+        // {{4}} of an approved WhatsApp template: the link only when no reminder will carry it
+        params: [c.first_name, c.title, c.when, sendLinkNow ? link : when.length ? `sent ${when.join(' and ')} the class` : 'sent before the class']
       };
+    }
     case 'lc_scheduled':
       return {
         subject: `New live class: ${c.title}`,
@@ -134,8 +156,11 @@ export const automaticText = (event, c) => {
     case 'lc_day_before':
       return {
         subject: `Tomorrow: ${c.title}`,
-        text: `${hi}\n\nA reminder that ${what} starts tomorrow.\n\nWhen: ${c.when}\n\nWe will send your join link shortly before it starts.${sign}`,
-        buttonUrl: '',
+        text: `${hi}\n\nA reminder that ${what} starts tomorrow.\n\nWhen: ${c.when}\n\n${
+          link ? `Your join link: ${link}${c.remind_before_start ? `\nWe will send it again ${c.minutes ? `${c.minutes} minutes` : 'shortly'} before the class starts.` : ''}` : 'We will send your join link shortly before it starts.'
+        }${sign}`,
+        buttonUrl: link,
+        buttonLabel: 'Your join link',
         params: [c.first_name, c.title, c.when]
       };
     case 'mc_starting':
@@ -441,6 +466,9 @@ const roundCampaign = async ({ event, audienceType, audienceId, label, dueAt, ch
 
 /* ------------------------------------------------------------------ master classes */
 
+const epoch = (d) => Math.floor(new Date(d).getTime() / 1000);
+const mcEnd = (mc) => (mc.end_at ? new Date(mc.end_at) : new Date(new Date(mc.start_at).getTime() + 2 * 60 * MIN));
+const durationLabel = (mins) => (mins > 0 ? (mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`) : '');
 const mcContext = async (mc, reg) => ({
   kind: 'master_class',
   first_name: firstName(reg.name || reg.email),
@@ -448,10 +476,15 @@ const mcContext = async (mc, reg) => ({
   title: mc.title,
   when: formatWhen(mc.start_at, mc.timezone),
   link: await masterClassJoinLink(reg.id),
-  minutes: mc.remind_minutes
+  minutes: mc.remind_minutes,
+  // details for the confirmation email
+  duration: mc.end_at ? durationLabel(Math.round((new Date(mc.end_at) - new Date(mc.start_at)) / MIN)) : '',
+  description: clip(String(mc.short_description || '').trim(), 600),
+  // the day-before reminder only goes to seats booked more than 24 hours before the start (see planReminders)
+  remind_day_before: Boolean(mc.remind_day_before) && new Date(mc.start_at).getTime() - Date.now() > DAY,
+  remind_before_start: Boolean(mc.remind_before_start),
+  paid: Number(reg.amount_paid) > 0
 });
-const epoch = (d) => Math.floor(new Date(d).getTime() / 1000);
-const mcEnd = (mc) => (mc.end_at ? new Date(mc.end_at) : new Date(new Date(mc.start_at).getTime() + 2 * 60 * MIN));
 
 /**
  * Queues one automatic master class message to the given seats (default: all registered seats).

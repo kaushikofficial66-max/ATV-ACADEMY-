@@ -1,7 +1,8 @@
 import axios from 'axios';
 import PDFDocument from 'pdfkit';
 import { Op, UniqueConstraintError } from 'sequelize';
-import { Order, OrderItem, StorePlan, User } from '../models/index.js';
+import { sequelize } from '../config/database.js';
+import { MasterClass, MasterClassRegistration, Order, OrderItem, StorePlan, User } from '../models/index.js';
 import { toMoney } from '../utils/helpers.js';
 import { getSetting } from './settingsService.js';
 import { sendInvoiceEmail } from './mailService.js';
@@ -156,26 +157,53 @@ export const loadSeller = async () => ({
   phone: (await getSetting('support_phone')) || ''
 });
 
-/** Next number for the financial year: ATV/2627/0001 (unique index + retry keeps it gap-free under races). */
-const assignInvoiceNumber = async (order, prefix, issuedAt) => {
-  if (order.invoice_number) return order.invoice_number;
-  const base = `${prefix}/${financialYear(issuedAt)}/`;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const last = await Order.findOne({
-      where: { invoice_number: { [Op.like]: `${base}%` } },
-      order: [['invoice_number', 'DESC']],
-      attributes: ['invoice_number']
-    });
-    const seq = last ? Number(last.invoice_number.slice(base.length)) + 1 : 1;
-    const number = `${base}${String(seq).padStart(4, '0')}`;
-    try {
-      await order.update({ invoice_number: number, invoice_issued_at: issuedAt });
-      return number;
-    } catch (error) {
-      if (!(error instanceof UniqueConstraintError)) throw error;
-    }
+/**
+ * Two invoice series per financial year: courses ATV/2627/0001 and master classes ATV/MC/2627/0001.
+ * Both tables are searched for every series, so a number can never be used twice whatever table holds it.
+ */
+export const MASTER_CLASS_SERIES = 'MC';
+/** Tables that take invoice numbers: course orders and master class seats. */
+const INVOICED = () => [Order, MasterClassRegistration];
+
+/** Highest number used so far in the series `base` (e.g. "ATV/2627/"), across every invoiced table. */
+const lastSequence = async (base) => {
+  let max = 0;
+  for (const model of INVOICED()) {
+    const last = await model.findOne({ where: { invoice_number: { [Op.like]: `${base}%` } }, order: [['invoice_number', 'DESC']], attributes: ['invoice_number'] });
+    if (last) max = Math.max(max, Number(last.invoice_number.slice(base.length)) || 0);
   }
-  throw new Error('Could not allocate an invoice number.');
+  return max;
+};
+
+/**
+ * Next number for the financial year: ATV/2627/0001 for courses, ATV/MC/2627/0001 for master classes (series = 'MC').
+ * A MySQL named lock serialises numbering across both tables (each table's unique index + retry is the fallback
+ * when the lock is not available), so each series stays gap-free and never repeats.
+ */
+const assignInvoiceNumber = async (record, prefix, issuedAt, series = '') => {
+  if (record.invoice_number) return record.invoice_number;
+  const base = series ? `${prefix}/${series}/${financialYear(issuedAt)}/` : `${prefix}/${financialYear(issuedAt)}/`;
+  let locked = false;
+  try {
+    const [[row]] = await sequelize.query("SELECT GET_LOCK('atv_invoice_number', 10) AS ok");
+    locked = Number(row?.ok) === 1;
+  } catch {
+    locked = false; // not MySQL / no permission: the unique indexes still protect each table
+  }
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const number = `${base}${String((await lastSequence(base)) + 1).padStart(4, '0')}`;
+      try {
+        await record.update({ invoice_number: number, invoice_issued_at: issuedAt });
+        return number;
+      } catch (error) {
+        if (!(error instanceof UniqueConstraintError)) throw error;
+      }
+    }
+    throw new Error('Could not allocate an invoice number.');
+  } finally {
+    if (locked) await sequelize.query("SELECT RELEASE_LOCK('atv_invoice_number')").catch(() => {});
+  }
 };
 
 /** Everything the PDF and the email need. */
@@ -330,6 +358,59 @@ export const invoicePdfForOrder = async (order, { seller, logo } = {}) => {
 
 export const invoiceFileName = (order) => `Invoice-${String(order.invoice_number).replace(/\//g, '-')}.pdf`;
 
+/* ------------------------------------------------------------------ master class seats */
+
+const SEAT_STATUS = { registered: 'paid', refunded: 'refunded', cancelled: 'cancelled' };
+
+/**
+ * A master class seat seen as an invoiced "order" (the fields the PDF and the GST register read), so it is
+ * rendered and reported exactly like a course invoice.
+ */
+export const masterClassInvoiceDoc = (reg) => ({
+  id: `mc-${reg.id}`,
+  invoice_number: reg.invoice_number,
+  invoice_issued_at: reg.invoice_issued_at,
+  order_number: reg.order_number || (reg.external_order_id ? `WC-${reg.external_order_id}` : `MC-${reg.id}`),
+  source: 'master_class',
+  status: SEAT_STATUS[reg.status] || 'paid'
+});
+
+/** Same shape as buildInvoiceData(), for one master class seat. */
+export const buildMasterClassInvoiceData = async (reg, seller, mc = null) => {
+  const cls = mc || (await MasterClass.findByPk(reg.master_class_id, { attributes: ['id', 'title', 'start_at', 'timezone'] }));
+  const buyerStateCode = normalizeStateCode(reg.billing_state_code);
+  const buyerGst = buyerStateCode ? IN_STATES[buyerStateCode][1] : null;
+  const intraState = !buyerGst || buyerGst === seller.stateCode;
+  const title = cls?.title || 'Master class';
+  const when = cls?.start_at ? fmtDate(cls.start_at) : '';
+  const lines = [{ title: `Master class: ${title}${when ? `\nLive online class on ${when}` : ''}`, short: `Master class: ${title}`, ...splitGst(Number(reg.amount_paid) || 0, seller.rate, intraState) }];
+  const sum = (key) => round2(lines.reduce((s, l) => s + l[key], 0));
+  return {
+    seller,
+    intraState,
+    buyer: {
+      name: reg.name || reg.email,
+      email: reg.email || '',
+      phone: reg.phone || '',
+      city: reg.billing_city || '',
+      state: reg.billing_state || stateName(buyerStateCode) || '',
+      stateCode: buyerGst || '',
+      postcode: reg.billing_postcode || ''
+    },
+    lines,
+    totals: { taxable: sum('taxable'), cgst: sum('cgst'), sgst: sum('sgst'), igst: sum('igst'), tax: sum('tax'), total: sum('total') }
+  };
+};
+
+/** The PDF of a master class seat's invoice that was already issued. */
+export const invoicePdfForMasterClassSeat = async (reg, { seller, logo } = {}) => {
+  if (!reg?.invoice_number) return null;
+  const s = seller || (await loadSeller());
+  const data = await buildMasterClassInvoiceData(reg, s);
+  data.logo = logo !== undefined ? logo : await fetchLogo(s.logoUrl);
+  return renderInvoicePdf(masterClassInvoiceDoc(reg), data);
+};
+
 const inFlight = new Set();
 
 /**
@@ -379,4 +460,56 @@ export const issueAndSendInvoice = async (orderId) => {
   }
 };
 
-export default { issueAndSendInvoice, renderInvoicePdf, splitGst, amountInWords, normalizeStateCode, stateName, IN_STATES };
+const seatsInFlight = new Set();
+
+/**
+ * Issues (once) and emails the GST invoice for a paid master class seat. Same rules as issueAndSendInvoice():
+ * nothing happens when it was already sent, when invoices are switched off, when the seat is not paid or when
+ * nothing was paid (free seat). Never throws.
+ */
+export const issueAndSendMasterClassInvoice = async (registrationId) => {
+  if (seatsInFlight.has(registrationId)) return { skipped: 'in_progress' };
+  seatsInFlight.add(registrationId);
+  try {
+    if (String(await getSetting('invoice_enabled', 'true')) === 'false') return { skipped: 'disabled' };
+    const reg = await MasterClassRegistration.findByPk(registrationId);
+    if (!reg || reg.status !== 'registered') return { skipped: 'not_paid' };
+    if (reg.invoice_sent_at) return { skipped: 'already_sent' };
+    if (!(Number(reg.amount_paid) > 0)) return { skipped: 'free' };
+
+    const seller = await loadSeller();
+    await assignInvoiceNumber(reg, seller.prefix, reg.invoice_issued_at || new Date(), MASTER_CLASS_SERIES);
+    await reg.reload();
+
+    const mc = await MasterClass.findByPk(reg.master_class_id, { attributes: ['id', 'title', 'start_at', 'timezone'] });
+    const data = await buildMasterClassInvoiceData(reg, seller, mc);
+    data.logo = await fetchLogo(seller.logoUrl);
+    const doc = masterClassInvoiceDoc(reg);
+    const pdf = await renderInvoicePdf(doc, data);
+    const result = await sendInvoiceEmail({
+      to: data.buyer.email,
+      name: data.buyer.name,
+      invoiceNumber: reg.invoice_number,
+      total: inr(data.totals.total),
+      courses: [mc?.title || 'Master class'],
+      itemLabel: 'Master class',
+      pdf,
+      logoUrl: data.logo ? seller.logoUrl : '',
+      fileName: invoiceFileName(doc)
+    });
+    if (result.sent) {
+      await reg.update({ invoice_sent_at: new Date() });
+      console.log(`${LOG} master class seat=${reg.id} invoice=${reg.invoice_number} sent to ${data.buyer.email}`);
+      return { sent: true, invoice_number: reg.invoice_number };
+    }
+    console.error(`${LOG} master class seat=${reg.id} invoice=${reg.invoice_number} not sent: ${result.error}`);
+    return { sent: false, error: result.error };
+  } catch (error) {
+    console.error(`${LOG} master class seat=${registrationId} failed: ${error.message}`);
+    return { sent: false, error: error.message };
+  } finally {
+    seatsInFlight.delete(registrationId);
+  }
+};
+
+export default { issueAndSendInvoice, issueAndSendMasterClassInvoice, renderInvoicePdf, splitGst, amountInWords, normalizeStateCode, stateName, IN_STATES };

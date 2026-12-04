@@ -133,7 +133,7 @@ export const sendNotificationEmail = async (user, title, message, url = null) =>
   });
 
 /** Payment confirmation with the GST invoice (PDF) attached. */
-export const sendInvoiceEmail = async ({ to, name, invoiceNumber, total, courses = [], pdf, fileName, logoUrl = '' }) =>
+export const sendInvoiceEmail = async ({ to, name, invoiceNumber, total, courses = [], itemLabel = 'Course', pdf, fileName, logoUrl = '' }) =>
   sendMail({
     to,
     subject: `Your invoice ${invoiceNumber}`,
@@ -143,7 +143,7 @@ export const sendInvoiceEmail = async ({ to, name, invoiceNumber, total, courses
       `<p>Hi ${escapeHtml(name)},</p><p>Thank you for your purchase! Your GST invoice is attached to this email as a PDF.</p>
       <table cellpadding="0" cellspacing="0" style="margin:16px 0;font-size:14px">
       <tr><td style="padding:3px 16px 3px 0;color:#7b8794">Invoice no.</td><td><strong>${escapeHtml(invoiceNumber)}</strong></td></tr>
-      <tr><td style="padding:3px 16px 3px 0;color:#7b8794">Course</td><td>${escapeHtml(courses.join(', '))}</td></tr>
+      <tr><td style="padding:3px 16px 3px 0;color:#7b8794">${escapeHtml(itemLabel)}</td><td>${escapeHtml(courses.join(', '))}</td></tr>
       <tr><td style="padding:3px 16px 3px 0;color:#7b8794">Amount paid</td><td><strong>${escapeHtml(total)}</strong> (incl. GST)</td></tr></table>
       <p style="font-size:13px;color:#7b8794">Keep this invoice for your records. If any detail (name, state, pincode) is wrong, reply to this email and we will correct it.</p>`,
       { logoUrl }

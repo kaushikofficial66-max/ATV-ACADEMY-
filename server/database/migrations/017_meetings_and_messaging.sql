@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS message_campaigns (
   INDEX idx_message_campaigns_status (status, scheduled_at),
   INDEX idx_message_campaigns_audience (audience_type, audience_id),
   INDEX idx_message_campaigns_created (created_at)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS message_deliveries (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS message_deliveries (
   INDEX idx_message_deliveries_provider (provider_message_id),
   INDEX idx_message_deliveries_registration (registration_id),
   CONSTRAINT fk_message_deliveries_campaign FOREIGN KEY (campaign_id) REFERENCES message_campaigns (id) ON DELETE CASCADE
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS message_opt_outs (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -126,4 +126,4 @@ CREATE TABLE IF NOT EXISTS message_opt_outs (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_message_opt_outs (channel, address)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

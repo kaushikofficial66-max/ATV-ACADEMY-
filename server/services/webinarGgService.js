@@ -80,14 +80,29 @@ export const pageUrl = (webinar, id) => {
   return typeof url === 'string' && /^https:\/\//i.test(url) ? url : `${PAGE_URL}/${encodeURIComponent(id)}`;
 };
 
-/** Creates a webinar. Returns { id, url }. */
+/**
+ * webinar.gg takes the start as wall-clock parts in the webinar's timezone (checked against the live API):
+ *   { date: '2027-01-10', time: '07:00', meridiem: 'PM', timezone: 'Asia/Kolkata' }
+ * An ISO timestamp is refused ("title, date, time, meridiem are required").
+ */
+export const startParts = (start, timezone = 'Asia/Kolkata') => {
+  const zone = timezone || 'Asia/Kolkata';
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true })
+      .formatToParts(new Date(start))
+      .map((x) => [x.type, x.value])
+  );
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}`, meridiem: String(parts.dayPeriod || '').toUpperCase() === 'PM' ? 'PM' : 'AM', timezone: zone };
+};
+
+/** Creates a webinar (cloud recording on: the LMS adds the recording to the course afterwards). Returns { id, url }. */
 export const createWebinar = async ({ title, description, start, end, timezone }) => {
   const body = {
     title: String(title).slice(0, 200),
     ...(description && { description: String(description).slice(0, 2000) }),
-    date: new Date(start).toISOString(),
+    ...startParts(start, timezone),
     duration: durationMinutes(start, end),
-    timezone: timezone || 'Asia/Kolkata'
+    recordingEnabled: true
   };
   const webinar = unwrap(await request('post', '/webinar/', body));
   const id = webinar.id ?? webinar._id ?? webinar.webinarId ?? webinar.roomId;
@@ -102,11 +117,12 @@ export const updateWebinar = async (id, { title, description, start, end, timezo
   const body = {
     ...(title && { title: String(title).slice(0, 200) }),
     ...(description !== undefined && { description: String(description || '').slice(0, 2000) }),
-    ...(start && { date: new Date(start).toISOString() }),
+    ...(start && startParts(start, timezone)),
     ...(start && end && { duration: durationMinutes(start, end) }),
-    ...(timezone && { timezone })
+    ...(!start && timezone && { timezone })
   };
-  for (const method of ['patch', 'put']) {
+  // webinar.gg edits with PUT (PATCH answers 404); PATCH is kept as a fallback for older API versions.
+  for (const method of ['put', 'patch']) {
     try {
       await request(method, `/webinar/${encodeURIComponent(id)}`, body, { quiet: true });
       return { ok: true };

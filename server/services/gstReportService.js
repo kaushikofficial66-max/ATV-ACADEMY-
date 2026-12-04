@@ -1,8 +1,17 @@
 import { Op } from 'sequelize';
-import { Order, User } from '../models/index.js';
+import { MasterClass, MasterClassRegistration, Order, User } from '../models/index.js';
 import ApiError from '../utils/ApiError.js';
 import { buildZip } from '../utils/zip.js';
-import { IN_STATES, loadSeller, buildInvoiceData, fetchLogo, renderInvoicePdf, invoiceFileName } from './invoiceService.js';
+import {
+  IN_STATES,
+  loadSeller,
+  buildInvoiceData,
+  buildMasterClassInvoiceData,
+  masterClassInvoiceDoc,
+  fetchLogo,
+  renderInvoicePdf,
+  invoiceFileName
+} from './invoiceService.js';
 
 /**
  * GST exports for a date range (invoice date, India time):
@@ -60,15 +69,32 @@ const stateByGstCode = (code) => Object.values(IN_STATES).find(([, c]) => c === 
 /** "20-Jharkhand", as GSTR-1 writes the place of supply. */
 const placeOfSupply = (gstCode) => (gstCode ? `${gstCode}-${stateByGstCode(gstCode)}` : '');
 
-/** Invoices issued in the range, oldest first, with the same figures that are printed on the PDFs. */
-export const loadInvoices = async ({ start, end }) => {
+/** Which invoices to report: everything, course orders only, or master class seats only. */
+export const INVOICE_TYPES = ['all', 'course', 'master_class'];
+export const parseInvoiceType = (type) => (INVOICE_TYPES.includes(type) ? type : 'all');
+const TYPE_LABEL = { all: 'Courses and master classes', course: 'Courses', master_class: 'Master classes' };
+const TYPE_FILE = { all: '', course: '_courses', master_class: '_master-classes' };
+
+/**
+ * Invoices issued in the range, oldest first, with the same figures that are printed on the PDFs:
+ * course orders (series ATV/2627/) and master class seats (series ATV/MC/2627/).
+ */
+export const loadInvoices = async ({ start, end }, type = 'all') => {
   const seller = await loadSeller();
-  const orders = await Order.findAll({
-    where: { invoice_number: { [Op.ne]: null }, invoice_issued_at: { [Op.between]: [start, end] } },
-    order: [['invoice_issued_at', 'ASC'], ['id', 'ASC']]
-  });
+  const inRange = { invoice_number: { [Op.ne]: null }, invoice_issued_at: { [Op.between]: [start, end] } };
+  const sort = [['invoice_issued_at', 'ASC'], ['id', 'ASC']];
+  const orders = type === 'master_class' ? [] : await Order.findAll({ where: inRange, order: sort });
+  const seats = type === 'course' ? [] : await MasterClassRegistration.findAll({ where: inRange, order: sort });
+  const classes = new Map(
+    (await MasterClass.findAll({ where: { id: [...new Set(seats.map((s) => s.master_class_id))] }, attributes: ['id', 'title', 'start_at', 'timezone'] }))
+      .map((c) => [Number(c.id), c])
+  );
   const invoices = [];
   for (const order of orders) invoices.push({ order, data: await buildInvoiceData(order, seller) });
+  for (const seat of seats) {
+    invoices.push({ order: masterClassInvoiceDoc(seat), data: await buildMasterClassInvoiceData(seat, seller, classes.get(Number(seat.master_class_id)) || null) });
+  }
+  invoices.sort((a, b) => new Date(a.order.invoice_issued_at) - new Date(b.order.invoice_issued_at) || String(a.order.invoice_number).localeCompare(String(b.order.invoice_number)));
   return { seller, invoices };
 };
 
@@ -81,6 +107,7 @@ export const registerRows = (invoices, seller) =>
       invoice_number: order.invoice_number,
       invoice_date: dmy(order.invoice_issued_at),
       invoice_date_gst: dMonY(order.invoice_issued_at),
+      invoice_for: order.source === 'master_class' ? 'Master class' : 'Course',
       issued_at: order.invoice_issued_at,
       order_number: order.order_number,
       source: order.source,
@@ -135,6 +162,7 @@ export const documentSeries = (rows) => {
     const number = (n) => `${base}${String(n).padStart(width, '0')}`;
     return {
       series: base,
+      invoice_for: list[0].invoice_for,
       from: sorted[0]?.invoice_number || list[0].invoice_number,
       to: sorted[sorted.length - 1]?.invoice_number || list[list.length - 1].invoice_number,
       total: list.length,
@@ -193,7 +221,7 @@ export const gstr1Tables = (rows, seller) => {
   const hsn = live.length
     ? [{
         HSN: seller.sac,
-        Description: 'Online live classes / courses',
+        Description: 'Online live classes / courses / master classes',
         UQC: 'NA',
         'Total Quantity': 0,
         'Total Value': t.total.toFixed(2),
@@ -234,14 +262,15 @@ const ordersWithoutInvoice = async ({ start, end }) => {
 };
 
 /** Numbers shown on the admin page before downloading. */
-export const invoiceSummary = async (range) => {
-  const { seller, invoices } = await loadInvoices(range);
+export const invoiceSummary = async (range, type = 'all') => {
+  const { seller, invoices } = await loadInvoices(range, type);
   const rows = registerRows(invoices, seller);
   const live = rows.filter((r) => !r.cancelled);
   const refunded = live.filter((r) => r.order_status === 'refunded');
   return {
     from: range.from,
     to: range.to,
+    type,
     seller: { name: seller.name, gstin: seller.gstin, state_code: seller.stateCode, state: stateByGstCode(seller.stateCode), rate: seller.rate, sac: seller.sac },
     totals: sumRows(live),
     intra_state: sumRows(live.filter((r) => r.intra_state)),
@@ -250,7 +279,7 @@ export const invoiceSummary = async (range) => {
     cancelled: rows.length - live.length,
     refunded: { ...sumRows(refunded), invoices: refunded.map((r) => ({ invoice_number: r.invoice_number, order_number: r.order_number, total: r.total })) },
     series: documentSeries(rows),
-    without_invoice: await ordersWithoutInvoice(range)
+    without_invoice: type === 'master_class' ? { count: 0, orders: [] } : await ordersWithoutInvoice(range)
   };
 };
 
@@ -266,6 +295,7 @@ export const toCsv = (rows, headers = rows.length ? Object.keys(rows[0]) : []) =
 const REGISTER_COLUMNS = [
   ['Invoice No', 'invoice_number'],
   ['Invoice Date', 'invoice_date'],
+  ['Invoice For', 'invoice_for'],
   ['Order No', 'order_number'],
   ['Order Source', 'source'],
   ['Order Status', 'order_status'],
@@ -297,9 +327,10 @@ export const registerCsv = (rows) => {
   return toCsv(table, REGISTER_COLUMNS.map(([label]) => label));
 };
 
-const fileStem = (range) => `${range.from}_to_${range.to}`;
+const fileStem = (range, type = 'all') => `${range.from}_to_${range.to}${TYPE_FILE[type] || ''}`;
 
-const readme = (range, seller, rows, summaryTables) => `GST invoices ${range.from} to ${range.to} (invoice date, India time)
+const readme = (range, seller, rows, summaryTables, type = 'all') => `GST invoices ${range.from} to ${range.to} (invoice date, India time)
+Invoices: ${TYPE_LABEL[type]}${type === 'all' ? '' : ' only. For GSTR-1 / 3B use the "All" download, which has every sale.'}
 Seller: ${seller.name}${seller.gstin ? ` | GSTIN ${seller.gstin}` : ' | GSTIN not set in Settings > Invoice'}
 Generated: ${new Date().toISOString()}
 
@@ -317,10 +348,10 @@ Columns marked "(info)" are for checking only and are not part of the GST offlin
 `;
 
 /** CSV only, or a ZIP with every PDF + all the sheets. */
-export const buildInvoiceExport = async (range, format = 'zip') => {
-  const { seller, invoices } = await loadInvoices(range);
+export const buildInvoiceExport = async (range, format = 'zip', type = 'all') => {
+  const { seller, invoices } = await loadInvoices(range, type);
   const rows = registerRows(invoices, seller);
-  const stem = fileStem(range);
+  const stem = fileStem(range, type);
   if (format === 'csv') {
     return { fileName: `invoice-register_${stem}.csv`, contentType: 'text/csv; charset=utf-8', body: Buffer.from(registerCsv(rows), 'utf8') };
   }
@@ -343,9 +374,9 @@ export const buildInvoiceExport = async (range, format = 'zip') => {
     { name: 'gstr1-hsn.csv', data: toCsv(tables.hsn, ['HSN', 'Description', 'UQC', 'Total Quantity', 'Total Value', 'Rate', 'Taxable Value', 'Integrated Tax Amount', 'Central Tax Amount', 'State/UT Tax Amount', 'Cess Amount']) },
     { name: 'gstr1-docs.csv', data: toCsv(tables.docs, ['Nature of Document', 'Sr. No. From', 'Sr. No. To', 'Total Number', 'Cancelled']) },
     { name: 'refunds.csv', data: toCsv(refunds, ['Invoice No', 'Invoice Date', 'Order No', 'Customer', 'Place of Supply', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Invoice Value']) },
-    { name: 'README.txt', data: readme(range, seller, rows, tables) }
+    { name: 'README.txt', data: readme(range, seller, rows, tables, type) }
   );
   return { fileName: `GST-invoices_${stem}.zip`, contentType: 'application/zip', body: buildZip(files) };
 };
 
-export default { parseRange, invoiceSummary, buildInvoiceExport, registerRows, gstr1Tables, documentSeries, toCsv };
+export default { parseRange, parseInvoiceType, invoiceSummary, buildInvoiceExport, registerRows, gstr1Tables, documentSeries, toCsv };

@@ -64,6 +64,10 @@ const fakeWebinarGg = async () => {
     const send = (status, json) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(json));
     if (req.headers.authorization !== 'Bearer wg-token') return send(401, { message: 'Unauthorized' });
     if (req.method === 'POST' && req.url === '/api/v1/webinar/') {
+      // like the real API: wall-clock date + time + meridiem, an ISO date is refused
+      if (!body.title || !/^\d{4}-\d{2}-\d{2}$/.test(body.date || '') || !/^\d{2}:\d{2}$/.test(body.time || '') || !['AM', 'PM'].includes(body.meridiem)) {
+        return send(400, { success: false, data: null, error: 'title, date, time, meridiem are required' });
+      }
       n += 1;
       return send(201, { data: { id: `wg-${n}`, title: body.title, url: `https://webinar.gg/webinar-page/wg-${n}` } });
     }
@@ -148,6 +152,7 @@ before(async () => {
   await updateSettings(
     {
       api_url: 'https://api.example.test',
+      frontend_url: 'https://academy.example.test',
       mail_host: '127.0.0.1',
       mail_port: String(smtpPort),
       mail_secure: 'false',
@@ -190,6 +195,20 @@ const queue = async () => {
 };
 
 /* ------------------------------------------------------------------ pure helpers */
+
+test('master class confirmation: the join link comes with the reminders, or now if no reminder will carry it', async () => {
+  const { automaticText } = await import('../services/messagingService.js');
+  const base = { first_name: 'Riya', title: 'Thumbnails', when: 'Sat, 12 Dec, 6:00 pm IST', link: 'https://academy.example.test/join/m1-x', minutes: 15 };
+  const both = automaticText('mc_confirmed', { ...base, remind_day_before: true, remind_before_start: true });
+  assert.match(both.text, /You will get your joining link 1 day before and again 15 minutes before the class starts\./);
+  assert.ok(!both.text.includes('/join/') && !both.buttonUrl, 'no link, no button');
+  assert.equal(both.params[3], 'sent 1 day before and 15 minutes before the class');
+  const late = automaticText('mc_confirmed', { ...base, remind_day_before: false, remind_before_start: true });
+  assert.match(late.text, /You will get your joining link 15 minutes before the class starts\./, 'booked less than a day before');
+  const none = automaticText('mc_confirmed', { ...base, remind_day_before: false, remind_before_start: false });
+  assert.match(none.text, /Your personal join link: https:\/\/academy\.example\.test\/join\/m1-x/, 'reminders off: the link is sent now');
+  assert.equal(none.buttonUrl, base.link);
+});
 
 test('join links are signed: a changed id or signature is rejected', async () => {
   const links = await import('../services/joinLinkService.js');
@@ -234,7 +253,12 @@ test('master class on webinar.gg: room created, confirmation by email + WhatsApp
   const created = fakes.webinar.find((r) => r.method === 'POST' && r.url === '/api/v1/webinar/');
   assert.equal(created.body.title, 'Thumbnail Masterclass');
   assert.equal(created.body.duration, 90, 'duration in minutes');
-  assert.equal(new Date(created.body.date).getTime() - (new Date(created.body.date).getTime() % 1000), start.getTime() - (start.getTime() % 1000));
+  const expected = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }).formatToParts(start).reduce((o, x) => ({ ...o, [x.type]: x.value }), {});
+  assert.equal(created.body.date, `${expected.year}-${expected.month}-${expected.day}`, 'date in India time');
+  assert.equal(created.body.time, `${expected.hour}:${expected.minute}`);
+  assert.equal(created.body.meridiem, expected.dayPeriod.toUpperCase());
+  assert.equal(created.body.timezone, 'Asia/Kolkata');
+  assert.equal(created.body.recordingEnabled, true, 'cloud recording switched on');
   state.mcId = mc.id;
 
   // A paid store order registers the buyer and queues the confirmation (email + WhatsApp).
@@ -248,16 +272,48 @@ test('master class on webinar.gg: room created, confirmation by email + WhatsApp
   assert.ok(reg.confirmation_sent_at);
   assert.equal(await queue(), 2, 'one email + one WhatsApp');
 
-  const mail = fakes.mail.find((m) => m.to.includes('riya@example.test'));
+  // GST invoice: emailed once (the webhook retry does not send it again), PDF attached, own series ATV/MC/2627/0001.
+  await reg.reload();
+  assert.match(reg.invoice_number || '', /^ATV\/MC\/\d{4}\/0001$/, 'seat has a master class invoice number');
+  assert.ok(reg.invoice_sent_at, 'invoice sent');
+  assert.equal(reg.order_number, '5001');
+  const invoices = fakes.mail.filter((m) => m.to.includes('riya@example.test') && /Subject: Your invoice /.test(mailText(m)));
+  assert.equal(invoices.length, 1, 'one invoice email');
+  assert.match(mailText(invoices[0]), /application\/pdf; name=Invoice-ATV-MC-\d{4}-\d{4}\.pdf/);
+  assert.match(mailText(invoices[0]), /Master class<\/td><td>Thumbnail Masterclass/);
+  // ...and it is part of the GST exports, like a course invoice
+  const gst = await import('../services/gstReportService.js');
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const { invoices: exported } = await gst.loadInvoices(gst.parseRange(today, today));
+  const row = gst.registerRows(exported, exported[0].data.seller).find((r) => r.invoice_number === reg.invoice_number);
+  assert.ok(row, 'master class invoice in the GST register');
+  assert.equal(row.total, 499);
+  assert.equal(row.order_number, '5001');
+  assert.match(row.items, /Master class: Thumbnail Masterclass/);
+  assert.equal(row.invoice_for, 'Master class');
+  // the Courses / Master classes switch on the GST page
+  const range = gst.parseRange(today, today);
+  assert.ok((await gst.loadInvoices(range, 'master_class')).invoices.some((i) => i.order.invoice_number === reg.invoice_number));
+  assert.ok(!(await gst.loadInvoices(range, 'course')).invoices.some((i) => i.order.invoice_number === reg.invoice_number));
+  const mcSummary = await gst.invoiceSummary(range, 'master_class');
+  assert.deepEqual(mcSummary.series.map((x) => x.series), [reg.invoice_number.slice(0, -4)]);
+  assert.equal(mcSummary.series[0].invoice_for, 'Master class');
+
+  const mail = fakes.mail.find((m) => m.to.includes('riya@example.test') && /Subject: You're in: Thumbnail Masterclass/.test(mailText(m)));
   assert.ok(mail, 'confirmation email sent');
   assert.match(mailText(mail), /Your seat for "Thumbnail Masterclass" is confirmed/);
-  const link = mailText(mail).match(/https:\/\/api\.example\.test\/api\/v1\/join\/(m\d+-[A-Za-z0-9_-]{22})/);
-  assert.ok(link, 'personal join link in the email');
-  state.joinToken = link[1];
+  assert.match(mailText(mail), /Duration: about 1 h 30 min/, 'class details in the confirmation');
+  // this class starts in less than a day, so only the 15-minute reminder is promised
+  assert.match(mailText(mail), /You will get your joining link 15 minutes before the class starts/, 'when the link comes');
+  assert.match(mailText(mail), /GST invoice is in a separate email/);
+  assert.ok(!/\/join\//.test(mailText(mail)), 'no join link in the confirmation: it comes with the reminders');
+  assert.ok(!mailText(mail).includes('Your join link'), 'no join button either');
+  state.joinToken = (await import('../services/joinLinkService.js')).masterClassToken(reg.id);
   assert.ok(!mailText(mail).includes('webinar.gg/webinar-page'), 'the raw room link is never emailed');
   const wa = fakes.whatsapp.at(-1);
   assert.equal(wa.body.to, '919876500000', 'phone normalised with the country code');
-  assert.match(wa.body.text.body, /\/join\/m\d+-/);
+  assert.match(wa.body.text.body, /joining link 15 minutes before/);
+  assert.ok(!/\/join\//.test(wa.body.text.body), 'no join link in the WhatsApp confirmation');
 
   const again = await syncMasterClassLines(order, true);
   assert.equal(again.registrations.length, 1);
@@ -323,7 +379,7 @@ test('rescheduling and cancelling a master class message every buyer; webinar.gg
     .field('end_at', new Date(newStart.getTime() + 3600000).toISOString());
   assert.equal(res.status, 200, res.body.message);
   assert.match(res.body.data.warning || '', /webinar\.gg could not be updated automatically/);
-  assert.ok(fakes.webinar.some((r) => r.method === 'PATCH' && r.url === '/api/v1/webinar/wg-1'));
+  assert.ok(fakes.webinar.some((r) => r.method === 'PUT' && r.url === '/api/v1/webinar/wg-1'));
   await queue();
   assert.equal(fakes.mail.filter((m) => /Subject: New time: Thumbnail Masterclass/.test(mailText(m))).length, 2);
 

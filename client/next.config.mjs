@@ -1,3 +1,6 @@
+/** The API this site talks to, e.g. https://api.antarikshtv.com/api/v1 */
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1').replace(/\/+$/, '');
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactCompiler: true,
@@ -17,6 +20,12 @@ const nextConfig = {
       { source: '/pages/about-us', destination: '/login', permanent: false },
       { source: '/register', destination: '/login', permanent: false }
     ];
+  },
+
+  // Personal class links in emails / WhatsApp (https://academy.antarikshtv.com/join/m12-...) are served by the API,
+  // which sends the person into the class. The address bar keeps this site's address.
+  async rewrites() {
+    return [{ source: '/join/:token', destination: `${API_URL}/join/:token` }];
   }
 };
 

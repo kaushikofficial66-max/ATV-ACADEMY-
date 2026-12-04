@@ -272,7 +272,25 @@ export const processPendingRecordings = async () => {
     return handled;
   } finally {
     running = false;
+    if (runAgain) {
+      runAgain = false;
+      setImmediate(() => processPendingRecordings().catch((e) => console.error('[Recording] rerun:', e.message)));
+    }
   }
 };
 
-export default { processClassRecording, processPendingRecordings };
+let runAgain = false;
+/**
+ * Starts the recording upload now instead of at the next 5-minute run: called when an MP4 link arrives
+ * (webinar.gg webhook / pasted by an admin). Runs in the background; if a run is already going, one more
+ * run follows it. Never throws.
+ */
+export const startRecordingUploadsNow = () => {
+  if (running) {
+    runAgain = true;
+    return;
+  }
+  setImmediate(() => processPendingRecordings().catch((e) => console.error('[Recording] immediate run:', e.message)));
+};
+
+export default { processClassRecording, processPendingRecordings, startRecordingUploadsNow };

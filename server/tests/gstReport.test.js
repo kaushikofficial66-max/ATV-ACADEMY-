@@ -76,6 +76,27 @@ test('GSTR-1 tables: B2CS by state, big inter-state invoices in B2CL, cancelled 
   assert.deepEqual(documentSeries(rows)[0].gaps, ['ATV/2627/0005']);
 });
 
+test('course and master class invoices are separate series', () => {
+  const mc = invoice({ no: 'ATV/MC/2627/0001', at: '2026-10-03T04:00:00Z', total: 499 });
+  mc.order.source = 'master_class';
+  const rows = registerRows(
+    [
+      invoice({ no: 'ATV/2627/0001', at: '2026-10-01T04:00:00Z', total: 1180 }),
+      invoice({ no: 'ATV/2627/0002', at: '2026-10-02T04:00:00Z', total: 1180 }),
+      mc
+    ],
+    SELLER
+  );
+  assert.deepEqual(rows.map((r) => r.invoice_for), ['Course', 'Course', 'Master class']);
+  const series = documentSeries(rows);
+  assert.deepEqual(series.map((x) => [x.series, x.invoice_for, x.from, x.to, x.total, x.gaps.length]), [
+    ['ATV/2627/', 'Course', 'ATV/2627/0001', 'ATV/2627/0002', 2, 0],
+    ['ATV/MC/2627/', 'Master class', 'ATV/MC/2627/0001', 'ATV/MC/2627/0001', 1, 0]
+  ]);
+  assert.equal(gstr1Tables(rows, SELLER).docs.length, 2, 'two rows in GSTR-1 table 13');
+  assert.match(registerCsv(rows), /Invoice For/);
+});
+
 test('CSV is Excel friendly and blocks formula injection', () => {
   const csv = toCsv([{ a: 'x,y', b: '=HYPERLINK("bad")', c: 'plain' }]);
   assert.ok(csv.startsWith('﻿a,b,c\r\n'));
